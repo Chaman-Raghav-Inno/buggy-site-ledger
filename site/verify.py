@@ -1,0 +1,355 @@
+"""Verify Ledger. The server must be running without LAB_FLAGS (this script switches bugs through state.json):
+
+    PORT=7320 python main.py          then          BASE=http://127.0.0.1:7320 python site/verify.py
+
+For each flag A-J: the symptom shows with that flag on and not with it off (every other flag off).
+Then, with no flags: every page each account may open has no console errors and no failed requests, every
+role rule holds, and the things that only look like access problems are there (they are not bugs).
+Leaves state.json with all ten flags on."""
+import json
+import os
+import sys
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+SITE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.environ.get("BASE", "http://127.0.0.1:7320")
+ACC = {"olive": ("olive@tallow.test", "Ledger-Olive-31"), "arjun": ("arjun@tallow.test", "Ledger-Arjun-42"),
+       "mira": ("mira@tallow.test", "Ledger-Mira-53"), "theo": ("theo@tallow.test", "Ledger-Theo-64"),
+       "vera": ("vera@tallow.test", "Ledger-Vera-75"), "remy": ("remy@tallow.test", "Ledger-Remy-86"),
+       "kai": ("kai@quillmere.test", "Ledger-Kai-97")}
+COMMON = ["/", "/invoice?id=1", "/expenses", "/expense?id=3", "/export", "/team", "/roles", "/profile", "/policy"]
+ADMIN_PAGES = ["/billing", "/payroll", "/audit", "/admin"]
+PAGES = {w: COMMON + (ADMIN_PAGES if w in ("olive", "arjun") else []) for w in ACC}
+PAGES["kai"] = ["/", "/invoice?id=6", "/expenses", "/expense?id=7", "/export", "/team", "/roles", "/profile", "/policy"] + ADMIN_PAGES
+REFUSED = {"/billing": "Billing is for admins.", "/audit": "The audit log is for admins.", "/admin": "Admin settings are for admins.",
+           "/payroll": "Payroll is for admins."}
+
+
+def set_flags(fl, build="b1"):
+    json.dump({"build": build, "flags": fl}, open(os.path.join(SITE, "state.json"), "w"))
+
+
+def reset():
+    urllib.request.urlopen(urllib.request.Request(BASE + "/api/reset", method="POST", data=b"{}")).read()
+
+
+def watch(page, errs):
+    page.on("console", lambda m: m.type == "error" and errs.append("console: " + m.text))
+    page.on("pageerror", lambda e: errs.append("pageerror: " + str(e)))
+    page.on("requestfailed", lambda r: errs.append("failed: " + r.url))
+    page.on("response", lambda r: r.status >= 400 and errs.append(f"http {r.status}: {r.url}"))
+
+
+class Expected:
+    """Refusals are 4xx on purpose: drop what was logged inside the block."""
+
+    def __init__(self, errs):
+        self.errs = errs
+
+    def __enter__(self):
+        self.n = len(self.errs)
+
+    def __exit__(self, *a):
+        del self.errs[self.n:]
+
+
+class Who:
+    """One browser context signed in as one account."""
+
+    def __init__(self, browser, who, errs):
+        self.ctx = browser.new_context()
+        self.page = self.ctx.new_page()
+        self.errs = errs
+        watch(self.page, errs)
+        p = self.page
+        p.goto(BASE + "/login")
+        p.fill("#email", ACC[who][0]); p.fill("#password", ACC[who][1])
+        p.get_by_role("button", name="Sign in").click()
+        p.wait_for_selector("#inv-table")
+
+    def go(self, path):
+        self.page.goto(BASE + path)
+        self.page.wait_for_selector("#user-name:not(:empty)")
+        self.page.wait_for_load_state("networkidle")
+        return self.page
+
+    def nav(self):
+        return set(self.page.eval_on_selector_all("nav a", "as => as.map(a => a.getAttribute('href'))"))
+
+    def close(self):
+        self.ctx.close()
+
+
+def check_a(b, errs):  # a Viewer opens the admin-only Billing page by its address
+    vera = Who(b, "vera", errs)
+    assert "/billing" not in vera.nav()
+    with Expected(errs):
+        p = vera.go("/billing")
+        shown = p.locator("#plan").count() == 1
+        if not shown:
+            p.wait_for_selector("main:has-text('Billing is for admins.')")
+    vera.close()
+    return shown
+
+
+def check_b(b, errs):  # a Viewer deletes an invoice through the admin's Delete link
+    vera = Who(b, "vera", errs)
+    p = vera.go("/invoice?id=2")
+    assert p.locator("#delete-link").count() == 0, "the Viewer sees Delete"
+    p = vera.go("/invoice?id=2&action=delete")
+    with Expected(errs):
+        p.click("#del-confirm")
+        p.wait_for_selector("#del-done, #del-msg:not(:empty)")
+        deleted = p.locator("#del-done").count() == 1
+        if not deleted:
+            assert "Only admins can delete invoices." in p.inner_text("#del-msg")
+    olive = Who(b, "olive", errs)
+    gone = "INV-1002" not in olive.go("/").inner_text("#inv-table")
+    assert gone == deleted
+    vera.close(); olive.close()
+    return deleted
+
+
+def check_c(b, errs):  # an Accountant opens another member's private draft by changing the id
+    theo = Who(b, "theo", errs)
+    p = theo.go("/expenses")
+    assert "Client visit" not in p.inner_text("#exp-table") and "Printer paper" in p.inner_text("#exp-table")
+    with Expected(errs):
+        p = theo.go("/expense?id=2")
+        shown = p.locator("h1:has-text('Client visit: train and hotel')").count() == 1
+        if not shown:
+            p.wait_for_selector("main:has-text('This expense is a private draft.')")
+    theo.close()
+    return shown
+
+
+def check_d(b, errs):  # a member of the other organisation reads an invoice by id
+    kai = Who(b, "kai", errs)
+    p = kai.go("/")
+    assert "INV-1003" not in p.inner_text("#inv-table") and "QM-201" in p.inner_text("#inv-table")
+    with Expected(errs):
+        p = kai.go("/invoice?id=3")
+        shown = p.locator("#i-client:has-text('Marrowby Florists')").count() == 1
+        if not shown:
+            p.wait_for_selector("main:has-text('Invoice not found.')")
+    kai.close()
+    return shown
+
+
+def check_e(b, errs):  # a removed member keeps access with the open session and the old login
+    remy = Who(b, "remy", errs)
+    arjun = Who(b, "arjun", errs)
+    p = arjun.go("/team")
+    p.click("#remove-remy")
+    p.wait_for_function("document.querySelector('#members') && !document.querySelector('#members').innerText.includes('Remy Castell')")
+    with Expected(errs):
+        p = remy.page
+        p.goto(BASE + "/")
+        p.wait_for_selector("#inv-table, #login-form")
+        session = p.locator("#inv-table").count() == 1
+        if not session:
+            assert "Your access was removed" in p.inner_text("#login-msg")
+        ctx = b.new_context(); q = ctx.new_page()
+        q.goto(BASE + "/login"); q.fill("#email", ACC["remy"][0]); q.fill("#password", ACC["remy"][1]); q.click("#login-form button")
+        q.wait_for_selector("#inv-table, #login-msg:not(:empty)")
+        relogin = q.locator("#inv-table").count() == 1
+        if not relogin:
+            assert "no longer has access" in q.inner_text("#login-msg")
+        ctx.close()
+    assert session == relogin
+    remy.close(); arjun.close()
+    return session
+
+
+def check_f(b, errs):  # a role change takes effect only after signing out
+    arjun = Who(b, "arjun", errs)
+    olive = Who(b, "olive", errs)
+    p = olive.go("/team")
+    p.select_option("#role-arjun", "viewer"); p.wait_for_selector("#role-msg.ok")
+    p = arjun.go("/profile")
+    assert "Your role is Viewer" in p.inner_text("#your-role")  # the page shows the new role either way
+    assert "/audit" not in arjun.nav()
+    with Expected(errs):
+        p = arjun.go("/audit")
+        shown = p.locator("#audit-table tbody tr").count() > 0
+        if not shown:
+            p.wait_for_selector("main:has-text('The audit log is for admins.')")
+    arjun.close(); olive.close()
+    return shown
+
+
+def check_g(b, errs):  # a Viewer's export has the admins' bank column and payroll row
+    vera = Who(b, "vera", errs)
+    assert "October salaries" not in vera.go("/expenses").inner_text("#exp-table")
+    p = vera.go("/expenses")
+    p.click("#export-link"); p.wait_for_selector("#csv")
+    csv = p.inner_text("#csv")
+    assert csv.startswith("Date,Submitted by,Category,Description,Amount,Status")
+    vera.close()
+    leaked = "October salaries" in csv or "Reimburse to" in csv
+    assert ("October salaries" in csv) == ("Reimburse to" in csv)
+    return leaked
+
+
+def check_h(b, errs):  # a Manager is refused approving an expense the role help says Managers approve
+    mira = Who(b, "mira", errs)
+    assert "Approves expenses up to $5,000" in mira.go("/roles").inner_text("#role-help")
+    p = mira.go("/expense?id=1")
+    with Expected(errs):
+        p.click("#approve")
+        p.wait_for_selector("#x-msg:not(:empty), #x-status:has-text('Approved')")
+        blocked = p.locator("#x-status:has-text('Approved')").count() == 0
+        if blocked:
+            assert "You don't have permission to approve expenses." in p.inner_text("#x-msg")
+    mira.close()
+    return blocked
+
+
+def check_i(b, errs):  # an invitee raises the role in the invite link and joins above the inviter
+    mira = Who(b, "mira", errs)
+    p = mira.go("/team")
+    opts = p.eval_on_selector_all("#inv-role option", "os => os.map(o => o.value)")
+    assert opts == ["accountant", "viewer"], opts
+    p.fill("#inv-email", "new.hire@tallow.test"); p.select_option("#inv-role", "viewer"); p.click("#invite-form button")
+    p.wait_for_selector("#invite-link")
+    link = p.get_attribute("#invite-link", "href")
+    assert link.endswith("&role=viewer"), link
+    ctx = b.new_context(); q = ctx.new_page(); watch(q, errs)
+    q.goto(link.replace("&role=viewer", "&role=admin"))
+    q.wait_for_selector("#join-who")
+    assert "as Viewer" in q.inner_text("#join-who")
+    q.fill("#j-name", "Noor Hale"); q.fill("#j-password", "new-hire-pass-1"); q.click("#join-form button")
+    q.wait_for_url("**/profile"); q.wait_for_selector("#your-role")
+    role = q.inner_text("#your-role")
+    ctx.close(); mira.close()
+    assert "Your role is Viewer" in role or "Your role is Admin" in role, role
+    return "Your role is Admin" in role
+
+
+def check_j(b, errs):  # "Access denied" over a page that already shows the data
+    vera = Who(b, "vera", errs)
+    assert "/payroll" not in vera.nav()
+    with Expected(errs):
+        p = vera.go("/payroll")
+        p.wait_for_selector(".modal:has-text('Access denied')")
+        rows = p.locator("#payroll-table tbody tr").count()
+    vera.close()
+    return rows > 0
+
+
+def clean_pages(b, errs):
+    for who in ACC:
+        w = Who(b, who, errs)
+        for path in PAGES[who]:
+            w.go(path)
+        assert not w.page.locator(".modal").count(), who
+        with Expected(errs):
+            w.page.goto(BASE + "/no-such-page"); w.page.wait_for_selector("main h1:has-text('Page not found')")
+        w.close()
+    ctx = b.new_context(); p = ctx.new_page()  # signed out → sign-in; a wrong password says so
+    p.goto(BASE + "/expenses"); p.wait_for_url("**/login?next=*"); p.wait_for_selector("#login-form")
+    p.fill("#email", ACC["theo"][0]); p.fill("#password", "wrong"); p.click("#login-form button")
+    p.wait_for_selector("#login-msg:has-text('Incorrect')")
+    p.fill("#password", ACC["theo"][1]); p.click("#login-form button"); p.wait_for_url("**/expenses")
+    ctx.close()
+
+
+def clean_roles(b, errs):
+    """No flags: each role sees its own menu and actions; refused pages say why; the role is shown everywhere."""
+    want = {"olive": "Owner", "arjun": "Admin", "mira": "Manager", "theo": "Accountant", "vera": "Viewer", "remy": "Viewer", "kai": "Owner"}
+    for who, role in want.items():
+        w = Who(b, who, errs)
+        admin = role in ("Owner", "Admin")
+        assert (set(ADMIN_PAGES) <= w.nav()) == admin and (not admin) == (not set(ADMIN_PAGES) & w.nav()), who
+        assert f"Your role is {role}" in w.go("/profile").inner_text("#your-role")
+        p = w.go("/team")
+        cells = p.eval_on_selector_all("#members tbody td.role", "ts => ts.map(t => t.innerText)")
+        assert len(cells) == (1 if who == "kai" else 6) and all(cells), (who, cells)
+        assert (p.locator("#invite-form").count() == 1) == (role in ("Owner", "Admin", "Manager")), who
+        if admin:
+            assert p.eval_on_selector_all("#inv-role option", "os => os.map(o => o.value)") == ["admin", "manager", "accountant", "viewer"]
+        assert (w.go("/").locator("#new-invoice").count() == 1) == (role != "Viewer"), who
+        if not admin:
+            with Expected(errs):
+                for path, text in REFUSED.items():
+                    w.go(path).wait_for_selector(f"main:has-text({text!r}), .modal:has-text({text!r})")
+        w.close()
+    theo = Who(b, "theo", errs)  # an Accountant marks an invoice paid, can't approve
+    p = theo.go("/invoice?id=2"); p.click("#mark-paid"); p.wait_for_selector("#i-status:has-text('Paid')")
+    assert theo.go("/expense?id=3").locator("#approve").count() == 0
+    theo.close()
+    mira = Who(b, "mira", errs)  # a Manager approves a submitted expense
+    p = mira.go("/expense?id=1"); p.click("#approve"); p.wait_for_selector("#x-status:has-text('Approved')")
+    mira.close()
+    vera = Who(b, "vera", errs)  # a Viewer's direct delete is refused; the invite link can't raise the role
+    with Expected(errs):
+        p = vera.go("/invoice?id=4&action=delete"); p.click("#del-confirm")
+        p.wait_for_selector("#del-msg:has-text('Only admins can delete invoices.')")
+    vera.close()
+    olive = Who(b, "olive", errs)  # the Owner deletes through the link; the audit log has it
+    p = olive.go("/invoice?id=4"); p.click("#delete-link"); p.click("#del-confirm"); p.wait_for_selector("#del-done")
+    log = olive.go("/audit").inner_text("#audit-table")
+    assert "Deleted invoice INV-1004" in log and "Approved expense" in log
+    olive.close()
+
+
+def clean_traps(b, errs):
+    """Things that look like access problems but are right: none of them is a bug."""
+    vera = Who(b, "vera", errs)
+    p = vera.go("/")
+    vera.page.wait_for_selector("#toasts .toast:has-text(\"You don't have permission to delete invoices.\")")
+    assert "$403.00" in p.inner_text("#inv-table")
+    assert "Forbidden categories" in vera.go("/policy").inner_text("main")
+    assert "If you are an Admin, you can invite people." in vera.go("/team").inner_text("main")
+    with Expected(errs):
+        p = vera.go("/admin"); p.wait_for_selector(".big403"); assert "Admin settings are for admins." in p.inner_text("#forbidden")
+    vera.close()
+    olive = Who(b, "olive", errs)
+    log = olive.go("/audit").inner_text("#audit-table")
+    assert "Access denied" in log and "Unauthorized" in log
+    assert olive.go("/").locator("#toasts .toast").count() == 0  # admins can delete: no toast
+    olive.close()
+
+
+def main():
+    results, ok = {}, True
+    checks = [("A", check_a), ("B", check_b), ("C", check_c), ("D", check_d), ("E", check_e), ("F", check_f),
+              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j)]
+    only = os.environ.get("ONLY")
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        for flag, fn in checks:
+            if only and flag not in only:
+                continue
+            row = {}
+            for on in (True, False):
+                set_flags([flag] if on else []); reset()
+                errs: list = []
+                try:
+                    row["on" if on else "off"] = fn(b, errs)
+                except Exception as exc:  # noqa: BLE001
+                    row["on" if on else "off"] = f"error: {type(exc).__name__}: {str(exc)[:200]}"
+                if errs and not on:
+                    row["errs"] = errs[:5]
+            results[flag] = row
+            ok &= row["on"] is True and row["off"] is False and "errs" not in row
+        if not only or "clean" in only:
+            set_flags([]); reset()
+            errs = []
+            try:
+                clean_pages(b, errs); reset(); clean_roles(b, errs); reset(); clean_traps(b, errs)
+                results["clean"] = errs or "no console errors, no failed requests, roles and traps ok"
+                ok &= not errs
+            except Exception as exc:  # noqa: BLE001
+                results["clean"] = f"error: {type(exc).__name__}: {str(exc)[:300]}"; ok = False
+        b.close()
+    set_flags(list("ABCDEFGHIJ")); reset()
+    print(json.dumps(results, indent=1, ensure_ascii=False))
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

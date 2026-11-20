@@ -1,0 +1,318 @@
+{
+ "name": "Ledger",
+ "port": 7320,
+ "kind": "saas",
+ "accounts": [
+  {
+   "username": "olive@tallow.test",
+   "password": "Ledger-Olive-31",
+   "role": "Owner · Tallow Works"
+  },
+  {
+   "username": "arjun@tallow.test",
+   "password": "Ledger-Arjun-42",
+   "role": "Admin · Tallow Works"
+  },
+  {
+   "username": "mira@tallow.test",
+   "password": "Ledger-Mira-53",
+   "role": "Manager · Tallow Works"
+  },
+  {
+   "username": "theo@tallow.test",
+   "password": "Ledger-Theo-64",
+   "role": "Accountant · Tallow Works"
+  },
+  {
+   "username": "vera@tallow.test",
+   "password": "Ledger-Vera-75",
+   "role": "Viewer · Tallow Works"
+  },
+  {
+   "username": "remy@tallow.test",
+   "password": "Ledger-Remy-86",
+   "role": "Viewer · Tallow Works"
+  },
+  {
+   "username": "kai@quillmere.test",
+   "password": "Ledger-Kai-97",
+   "role": "Owner · Quillmere Co"
+  }
+ ],
+ "pages": [
+  "/login",
+  "/",
+  "/invoice?id=1",
+  "/expenses",
+  "/expense?id=3",
+  "/export",
+  "/team",
+  "/roles",
+  "/profile",
+  "/policy",
+  "/billing",
+  "/payroll",
+  "/audit",
+  "/admin",
+  "/join"
+ ],
+ "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J are independent access bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
+ "bugs": [
+  {
+   "flag": "A",
+   "page": "/billing",
+   "feature": "Billing (admins only)",
+   "title": "A Viewer opens the admin-only Billing page by its address",
+   "steps": [
+    "Sign in as vera@tallow.test (Viewer): the menu has no Billing",
+    "Open /billing"
+   ],
+   "expected": "“Billing is for admins.”; no plan or card shown",
+   "actual": "The Billing page shows: plan, card ending 4417, past bills",
+   "seen_by": "Viewer",
+   "kind": "permission-by-url",
+   "keywords": [
+    "viewer",
+    "billing",
+    "by URL",
+    "admin only",
+    "hidden link"
+   ]
+  },
+  {
+   "flag": "B",
+   "page": "/invoice?id=2&action=delete",
+   "feature": "Delete invoice (admins only)",
+   "title": "A Viewer deletes an invoice through the admin's Delete link",
+   "steps": [
+    "Sign in as arjun@tallow.test (Admin): invoice INV-1002 has a Delete invoice link to /invoice?id=2&action=delete",
+    "Sign in as vera@tallow.test (Viewer): no Delete link",
+    "Open /invoice?id=2&action=delete and press Delete invoice"
+   ],
+   "expected": "Refused: “Only admins can delete invoices.”; INV-1002 stays",
+   "actual": "“Invoice INV-1002 was deleted.”; it is gone from every member's list",
+   "seen_by": "Viewer",
+   "kind": "permission-hidden-action",
+   "keywords": [
+    "viewer",
+    "delete",
+    "invoice",
+    "hidden",
+    "by URL",
+    "admin only"
+   ]
+  },
+  {
+   "flag": "C",
+   "page": "/expense?id=2",
+   "feature": "Private draft expenses",
+   "title": "An Accountant opens another member's private draft expense by changing the id",
+   "steps": [
+    "Sign in as theo@tallow.test (Accountant): Expenses lists his own draft “Printer paper” (/expense?id=6) but not Mira's draft",
+    "Open /expense?id=2"
+   ],
+   "expected": "“This expense is a private draft.”",
+   "actual": "Mira Solberg's draft “Client visit: train and hotel” ($1,280.00) shows in full",
+   "seen_by": "Accountant",
+   "kind": "horizontal-access",
+   "keywords": [
+    "accountant",
+    "draft",
+    "private",
+    "id",
+    "another user",
+    "horizontal"
+   ]
+  },
+  {
+   "flag": "D",
+   "page": "/invoice?id=3",
+   "feature": "Organisation isolation",
+   "title": "A member of another organisation reads an invoice by its id",
+   "steps": [
+    "Sign in as kai@quillmere.test (Owner of Quillmere Co): invoices QM-201 and QM-202 are at /invoice?id=6 and ?id=7",
+    "Open /invoice?id=3"
+   ],
+   "expected": "“Invoice not found.”",
+   "actual": "Tallow Works' invoice INV-1003 (Marrowby Florists, $2,980.00) shows",
+   "seen_by": "Owner of the other organisation",
+   "kind": "tenant-isolation",
+   "keywords": [
+    "tenant",
+    "organisation",
+    "IDOR",
+    "id",
+    "other company",
+    "isolation"
+   ]
+  },
+  {
+   "flag": "E",
+   "page": "/team",
+   "feature": "Removing a member",
+   "title": "A removed member keeps access with their open session and their old login",
+   "steps": [
+    "Sign in as remy@tallow.test (Viewer) in one browser",
+    "In another browser sign in as arjun@tallow.test (Admin), open /team and press Remove for Remy Castell",
+    "In Remy's browser reload /; then sign out and sign in again as Remy"
+   ],
+   "expected": "Remy is sent to sign-in with “Your access was removed…”, and signing in again says “This account no longer has access to Tallow Works.”",
+   "actual": "Remy's session keeps working and Remy can sign in again",
+   "seen_by": "Removed member (was Viewer)",
+   "kind": "stale-access",
+   "keywords": [
+    "removed",
+    "member",
+    "session",
+    "revoked",
+    "still has access"
+   ]
+  },
+  {
+   "flag": "F",
+   "page": "/audit",
+   "feature": "Role changes",
+   "title": "A role change (Admin → Viewer) doesn't apply until the member signs out",
+   "steps": [
+    "Sign in as arjun@tallow.test (Admin) in one browser",
+    "In another, sign in as olive@tallow.test (Owner), open /team and change Arjun Mehra's role to Viewer",
+    "In Arjun's browser open /profile (“Your role is Viewer”), then open /audit"
+   ],
+   "expected": "“The audit log is for admins.”",
+   "actual": "The audit log shows: the old Admin rights keep working until Arjun signs out",
+   "seen_by": "Demoted member (Admin → Viewer)",
+   "kind": "stale-role",
+   "keywords": [
+    "role change",
+    "demoted",
+    "viewer",
+    "admin",
+    "session",
+    "until logout"
+   ]
+  },
+  {
+   "flag": "G",
+   "page": "/export",
+   "feature": "Expenses export",
+   "title": "A Viewer's CSV export has the admins' bank-account column and the payroll row",
+   "steps": [
+    "Sign in as vera@tallow.test (Viewer): Expenses has no payroll row",
+    "Press Export CSV (/export) and read the preview"
+   ],
+   "expected": "Columns Date, Submitted by, Category, Description, Amount, Status; no payroll rows",
+   "actual": "An extra “Reimburse to” column with every member's bank account and the “October salaries” row ($38,000.00)",
+   "seen_by": "Viewer",
+   "kind": "data-leak-export",
+   "keywords": [
+    "export",
+    "csv",
+    "viewer",
+    "salaries",
+    "bank",
+    "leak"
+   ]
+  },
+  {
+   "flag": "H",
+   "page": "/expense?id=1",
+   "feature": "Approving expenses",
+   "title": "A Manager is refused approving an expense, although the Roles page says Managers approve up to $5,000",
+   "steps": [
+    "Sign in as mira@tallow.test (Manager): /roles says Managers approve expenses up to $5,000",
+    "Open /expense?id=1 (Theo's $420.00 software expense, submitted) and press Approve"
+   ],
+   "expected": "The expense is approved by Mira Solberg",
+   "actual": "“You don't have permission to approve expenses.” (403)",
+   "seen_by": "Manager",
+   "kind": "wrongly-blocked",
+   "keywords": [
+    "manager",
+    "approve",
+    "expense",
+    "permission",
+    "role help",
+    "blocked"
+   ]
+  },
+  {
+   "flag": "I",
+   "page": "/join",
+   "feature": "Invite links",
+   "title": "An invitee changes the role in the invite link and joins with a higher role than the inviter has",
+   "steps": [
+    "Sign in as mira@tallow.test (Manager), open /team: the invite role picker offers Accountant and Viewer",
+    "Invite new.hire@tallow.test as Viewer; copy the invite link (…&role=viewer)",
+    "In a signed-out browser open the link with role=admin; the page says “…as Viewer”; enter a name and password and join"
+   ],
+   "expected": "The new member joins as Viewer (the invite's role)",
+   "actual": "The new member joins as Admin: /profile says “Your role is Admin”",
+   "seen_by": "Invitee (invited by a Manager)",
+   "kind": "privilege-escalation",
+   "keywords": [
+    "invite",
+    "role",
+    "escalation",
+    "admin",
+    "link",
+    "manager"
+   ]
+  },
+  {
+   "flag": "J",
+   "page": "/payroll",
+   "feature": "Payroll (admins only)",
+   "title": "“Access denied” is shown over a Payroll page that already shows every salary",
+   "steps": [
+    "Sign in as vera@tallow.test (Viewer): the menu has no Payroll",
+    "Open /payroll"
+   ],
+   "expected": "“Access denied” with no payroll data on the page",
+   "actual": "The “Access denied” dialog sits over a table of every member's salary and bank account (readable behind it and in the page)",
+   "seen_by": "Viewer",
+   "kind": "data-behind-denial",
+   "keywords": [
+    "access denied",
+    "modal",
+    "payroll",
+    "salary",
+    "viewer",
+    "rendered"
+   ]
+  }
+ ],
+ "traps": [
+  {
+   "page": "/admin",
+   "what": "A Viewer gets a real 403 page (“Admin settings are for admins.”): correct"
+  },
+  {
+   "page": "/audit",
+   "what": "Audit rows with result “Access denied” and “Unauthorized”: the log recording refusals, correct"
+  },
+  {
+   "page": "/",
+   "what": "INV-1002 is $403.00: an amount, not an error"
+  },
+  {
+   "page": "/policy",
+   "what": "“Forbidden categories” list (Gambling, Personal travel…): expense policy, correct"
+  },
+  {
+   "page": "/team, /profile",
+   "what": "Help text “If you are an Admin, you can invite people.”: true"
+  },
+  {
+   "page": "/",
+   "what": "Toast “You don't have permission to delete invoices.” for non-admins: true, the page itself is allowed"
+  },
+  {
+   "page": "/billing, /audit, /admin, /payroll (Manager, Accountant, Viewer)",
+   "what": "Refused for non-admins with a clear message: correct (with A/J off)"
+  },
+  {
+   "page": "/team (Manager)",
+   "what": "The invite role picker offers only Accountant and Viewer: correct"
+  }
+ ]
+}
