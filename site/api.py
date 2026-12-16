@@ -144,6 +144,8 @@ def _csv(rows, bank):
 
 
 TRAP_READS = {"/api/summary", "/api/statements", "/api/budget", "/api/recent", "/api/holidays"}
+BUDGETS = {"tallow": {"Travel": "$4,000.00", "Equipment": "$2,500.00", "Software": "$1,200.00"},
+           "quill": {"Travel": "$900.00", "Stall fees": "$650.00", "Packaging": "$420.00"}}
 HOLIDAYS = ["25 Dec 2026", "1 Jan 2027", "2 Apr 2027"]
 
 
@@ -169,7 +171,7 @@ def _trap_read(path, u):
         return 200, {"statements": [{"number": i["number"], "client": i["client"], "amount": money(i["cents"]), "status": i["status"]}
                                     for i in inv]}
     if path == "/api/budget":
-        return 200, {"budget": {"Travel": "$4,000.00", "Equipment": "$2,500.00", "Software": "$1,200.00"}, "period": "Q4 2026"}
+        return 200, {"budget": BUDGETS[org], "period": "Q4 2026"}
     return 200, [{"number": i["number"], "client": i["client"]} for i in inv[-3:]]  # /api/recent
 
 

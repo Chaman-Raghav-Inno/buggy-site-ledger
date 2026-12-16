@@ -98,8 +98,9 @@ class H(BaseHTTPRequestHandler):
             extra = {"Set-Cookie": f"labsid={sid}; Path=/; HttpOnly"} if new else {}
             extra.update(opts.get("headers", {}))
             if opts.get("page"):  # answer an API address with one of the site's own HTML pages
-                return self._send(code, self._html(open(os.path.join(PUB, opts["page"] + ".html")).read(), build, flags),
-                                  TYPES[".html"], extra)
+                with open(os.path.join(PUB, opts["page"] + ".html")) as f:
+                    page_html = f.read()
+                return self._send(code, self._html(page_html, build, flags), TYPES[".html"], extra)
             return self._send(code, json.dumps(obj), TYPES[".json"], extra or None)
         m = HASHED_RE.match(path)
         if m:

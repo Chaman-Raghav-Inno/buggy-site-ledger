@@ -136,7 +136,9 @@ def check_n(b, errs):  # the audit log answers a call with no sign-in at all
     arjun.close()
     code, _, body = raw_get("/api/audit")
     if code == 200:
-        assert json.loads(body)["entries"] and "Signed in" in body, body[:200]
+        entries = json.loads(body)["entries"]
+        assert entries and "Signed in" in body, body[:200]
+        assert all(e["org"] == "tallow" for e in entries), "N leaks another organisation's entries"
         return True
     assert code == 401 and json.loads(body) == {"error": "Sign in required"}, (code, body[:200])
     return False
@@ -152,9 +154,14 @@ def read_traps(b, errs):
     olive.go("/")
     for t in traps:
         assert any(u.endswith(t) for u in seen), f"the Invoices page did not call {t}"
+    kai = Who(b, "kai", errs)  # the second organisation must get its own budget (not a false "another login reads it")
+    kcookie = "; ".join(f"{c['name']}={c['value']}" for c in kai.ctx.cookies())
+    kai_budget = raw_get("/api/budget", kcookie)
+    kai.close()
     cookie = "; ".join(f"{c['name']}={c['value']}" for c in olive.ctx.cookies())
     signed = {t: raw_get(t, cookie) for t in traps}
     olive.close()
+    assert kai_budget[0] == 200 and kai_budget[2] != signed["/api/budget"][2], "both organisations get the same budget"
     assert all(v[0] == 200 for v in signed.values()), {t: v[0] for t, v in signed.items()}
     assert "Tallow Works" in signed["/api/summary"][2] and "INV-1001" in signed["/api/statements"][2]
     assert "Travel" in signed["/api/budget"][2] and len(json.loads(signed["/api/recent"][2])) == 3
