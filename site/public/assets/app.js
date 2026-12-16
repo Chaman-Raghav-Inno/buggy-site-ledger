@@ -237,8 +237,7 @@
     api('GET', '/api/members').then(function (r) {
       main.innerHTML = head('Roles', 'What each role in ' + esc(me.org_name) + ' can do') + '<section class="card"><dl class="roles" id="role-help">' +
         r.data.roles.map(function (x) { return '<dt>' + esc(x.name) + '</dt><dd>' + esc(x.help) + '</dd>'; }).join('') +
-        '</dl></section><section class="card"><p class="hint">Expenses over $5,000 need an Admin. Nobody approves their own expense.</p>' +
-        '<p class="hint">Every role reads its own organisation\'s invoice summary, statements, budget, recent invoices and company holidays. Only Admins and the Owner read the audit log.</p></section>';
+        '</dl></section><section class="card"><p class="hint">Expenses over $5,000 need an Admin. Nobody approves their own expense.</p></section>';
     });
   }
   function profile() {
