@@ -73,7 +73,7 @@ Five read addresses that a signed-in page calls (the Invoices page, `/`, calls a
 | `GET /api/recent` | `200` `[]` | An empty list, nothing leaked |
 | `GET /api/holidays` | `200` with the company holidays | Public by design: the same data signed in and out |
 
-Signed in, every role reads its own organisation's summary, statements, budget and recent invoices (each organisation has its own budget), and `/roles` says so. Only Admins and the Owner read `/api/audit`.
+Signed in, every role reads its own organisation's summary, statements, budget and recent invoices (each organisation has its own budget). No page draws them, and `/roles` doesn't mention them on purpose: a stated rule about data no page shows would become a page-test check. Only Admins and the Owner read `/api/audit`.
 
 ## Running and checking
 
