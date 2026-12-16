@@ -1,7 +1,7 @@
 """Ledger API: a small multi-tenant invoices and expenses app with five roles (Owner, Admin, Manager,
 Accountant, Viewer) in one organisation and a second organisation for tenant isolation.
 
-Every access rule is enforced here; flags A-J each break one rule (see README). One store is shared by
+Every access rule is enforced here; flags A-J and N each break one rule (see README). One store is shared by
 every session; it is seeded deterministically and POST /api/reset puts it back."""
 import re
 import secrets
@@ -143,6 +143,36 @@ def _csv(rows, bank):
     return "\n".join(out) + "\n"
 
 
+TRAP_READS = {"/api/summary", "/api/statements", "/api/budget", "/api/recent", "/api/holidays"}
+HOLIDAYS = ["25 Dec 2026", "1 Jan 2027", "2 Apr 2027"]
+
+
+def _trap_read(path, u):
+    """Reads that look open to a no-token call but are correct. Signed in they answer real data for the member's
+    organisation; with no sign-in each refuses its own way (only /api/holidays is public by design)."""
+    if path == "/api/holidays":
+        return 200, {"holidays": HOLIDAYS}
+    if not u:
+        if path == "/api/summary":  # 200 with the sign-in page
+            return 200, {}, {"page": "login"}
+        if path == "/api/statements":  # redirect to the sign-in page
+            return 302, {}, {"headers": {"Location": "/login"}}
+        if path == "/api/budget":  # a refusal inside a 200
+            return 200, {"error": "Sign in required"}
+        return 200, []  # /api/recent: an empty list
+    org = u["org"]
+    inv = [i for i in DB["invoices"] if i["org"] == org]
+    if path == "/api/summary":
+        return 200, {"org_name": ORGS[org], "invoices": len(inv), "open_total": money(sum(i["cents"] for i in inv if i["status"] != "paid")),
+                     "paid_total": money(sum(i["cents"] for i in inv if i["status"] == "paid"))}
+    if path == "/api/statements":
+        return 200, {"statements": [{"number": i["number"], "client": i["client"], "amount": money(i["cents"]), "status": i["status"]}
+                                    for i in inv]}
+    if path == "/api/budget":
+        return 200, {"budget": {"Travel": "$4,000.00", "Equipment": "$2,500.00", "Software": "$1,200.00"}, "period": "Q4 2026"}
+    return 200, [{"number": i["number"], "client": i["client"]} for i in inv[-3:]]  # /api/recent
+
+
 def handle(method, path, query, body, flags, session):
     with LOCK:
         return _handle(method, path, query, body, flags, session)
@@ -204,6 +234,12 @@ def _handle(method, path, query, body, flags, session):
         return 401, {"error": f"Your access to {org} was removed.", "removed": True}
     if path == "/api/me":
         return 200, {"user": _public(u) if u else None}
+    # ---------- read traps (always on, flags on or off): see README "Read traps" ----------
+    if path in TRAP_READS and method == "GET":
+        return _trap_read(path, u)
+    # N: the audit log answers a call with no sign-in at all (the org of the first seed user)
+    if not u and path == "/api/audit" and method == "GET" and "N" in flags:
+        return 200, {"entries": [a for a in reversed(DB["audit"]) if a["org"] == "tallow"]}
     if not u:
         return 401, {"error": "Sign in required"}
     org, role = u["org"], _role(me, session, flags)

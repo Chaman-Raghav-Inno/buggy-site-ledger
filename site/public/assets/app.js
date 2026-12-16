@@ -60,7 +60,13 @@
 
   // ---------- invoices ----------
   function invoices() {
-    api('GET', '/api/invoices').then(function (r) {
+    // quiet reads (summary, statements, budget, recent, holidays); nothing is drawn from them. The page waits for
+    // them so a quick click-away never cancels one (a cancelled call would show as a failed request).
+    var warm = Promise.all(['/api/summary', '/api/statements', '/api/budget', '/api/recent', '/api/holidays'].map(function (p) {
+      return fetch(p, { credentials: 'same-origin' }).then(function (x) { return x.text(); }).catch(function () {});
+    }));
+    Promise.all([api('GET', '/api/invoices'), warm]).then(function (res) {
+      var r = res[0];
       var rows = r.data.invoices.map(function (i) {
         return '<tr><td><a href="/invoice?id=' + i.id + '">' + esc(i.number) + '</a></td><td>' + esc(i.client) +
           '</td><td class="num">' + esc(i.amount) + '</td><td>' + status(i.status) + '</td><td>' + esc(i.due) + '</td></tr>';
