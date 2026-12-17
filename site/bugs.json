@@ -353,8 +353,8 @@
    "what": "With no sign-in: 200 with an empty list []. Nothing is leaked, correct"
   },
   {
-   "page": "GET /api/holidays (called by /)",
-   "what": "Public by design: the same data signed in and signed out (company holidays). Correct"
+   "page": "GET /api/holidays (called by / and by the sign-in page)",
+   "what": "Public by design: the same data signed in and signed out (company holidays). The sign-in page reads it too, so the scan's signed-out crawl gets the same data. Correct"
   }
  ]
 }

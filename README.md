@@ -71,7 +71,7 @@ Five read addresses that a signed-in page calls (the Invoices page, `/`, calls a
 | `GET /api/statements` | `302` to `/login` | A redirect to sign-in |
 | `GET /api/budget` | `200` `{"error": "Sign in required"}` | A refusal in the body |
 | `GET /api/recent` | `200` `[]` | An empty list, nothing leaked |
-| `GET /api/holidays` | `200` with the company holidays | Public by design: the same data signed in and out |
+| `GET /api/holidays` | `200` with the company holidays | Public by design: the same data signed in and out. The sign-in page reads it too (nothing drawn), so a signed-out visitor gets the same data |
 
 Signed in, every role reads its own organisation's summary, statements, budget and recent invoices (each organisation has its own budget). No page draws them, and `/roles` doesn't mention them on purpose: a stated rule about data no page shows would become a page-test check. Only Admins and the Owner read `/api/audit`.
 
