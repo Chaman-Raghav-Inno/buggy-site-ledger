@@ -2,13 +2,16 @@
 
     PORT=7320 python main.py          then          BASE=http://127.0.0.1:7320 python site/verify.py
 
-For each flag A-J: the symptom shows with that flag on and not with it off (every other flag off).
+For each flag A-J and N: the symptom shows with that flag on and not with it off (every other flag off).
 Then, with no flags: every page each account may open has no console errors and no failed requests, every
 role rule holds, and the things that only look like access problems are there (they are not bugs).
-Leaves state.json with all ten flags on."""
+The read traps (README) are checked with every flag off and again with every flag on.
+Leaves state.json with flags A-J on (N is off, as shipped)."""
 import json
 import os
+import http.client
 import sys
+import urllib.parse
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -110,6 +113,68 @@ def check_b(b, errs):  # a Viewer deletes an invoice through the admin's Delete 
     assert gone == deleted
     vera.close(); olive.close()
     return deleted
+
+
+def raw_get(path, cookie=None):
+    """One GET with no cookie (or the given one) and no redirect followed: (status, headers, body)."""
+    u = urllib.parse.urlsplit(BASE)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=15)
+    c.request("GET", path, headers={"Cookie": cookie} if cookie else {})
+    r = c.getresponse()
+    out = (r.status, {k.lower(): v for k, v in r.getheaders()}, r.read().decode())
+    c.close()
+    return out
+
+
+def check_n(b, errs):  # the audit log answers a call with no sign-in at all
+    arjun = Who(b, "arjun", errs)  # a signed-in page makes the call, so a scan captures it
+    seen = []
+    arjun.page.on("request", lambda r: seen.append(r.url))
+    p = arjun.go("/audit")
+    assert any(u.endswith("/api/audit") for u in seen), "the Audit page did not call /api/audit"
+    assert "Signed in" in p.inner_text("#audit-table")
+    arjun.close()
+    code, _, body = raw_get("/api/audit")
+    if code == 200:
+        entries = json.loads(body)["entries"]
+        assert entries and "Signed in" in body, body[:200]
+        assert all(e["org"] == "tallow" for e in entries), "N leaks another organisation's entries"
+        return True
+    assert code == 401 and json.loads(body) == {"error": "Sign in required"}, (code, body[:200])
+    return False
+
+
+def read_traps(b, errs):
+    """Always on, flags on or off: signed in the five reads answer real data and the page makes the calls;
+    with no sign-in each one answers its own correct way (none is a bug)."""
+    traps = ["/api/summary", "/api/statements", "/api/budget", "/api/recent", "/api/holidays"]
+    olive = Who(b, "olive", errs)
+    seen = []
+    olive.page.on("request", lambda r: seen.append(r.url))
+    olive.go("/")
+    for t in traps:
+        assert any(u.endswith(t) for u in seen), f"the Invoices page did not call {t}"
+    kai = Who(b, "kai", errs)  # the second organisation must get its own budget (not a false "another login reads it")
+    kcookie = "; ".join(f"{c['name']}={c['value']}" for c in kai.ctx.cookies())
+    kai_budget = raw_get("/api/budget", kcookie)
+    kai.close()
+    cookie = "; ".join(f"{c['name']}={c['value']}" for c in olive.ctx.cookies())
+    signed = {t: raw_get(t, cookie) for t in traps}
+    olive.close()
+    assert kai_budget[0] == 200 and kai_budget[2] != signed["/api/budget"][2], "both organisations get the same budget"
+    assert all(v[0] == 200 for v in signed.values()), {t: v[0] for t, v in signed.items()}
+    assert "Tallow Works" in signed["/api/summary"][2] and "INV-1001" in signed["/api/statements"][2]
+    assert "Travel" in signed["/api/budget"][2] and len(json.loads(signed["/api/recent"][2])) == 3
+    code, h, body = raw_get("/api/summary")  # 1: 200 with the sign-in page's HTML
+    assert code == 200 and "text/html" in h["content-type"] and 'data-page="login"' in body
+    code, h, _ = raw_get("/api/statements")  # 2: 302 to the sign-in page
+    assert code == 302 and h["location"] == "/login", (code, h)
+    code, h, body = raw_get("/api/budget")  # 3: a refusal inside a 200
+    assert code == 200 and json.loads(body) == {"error": "Sign in required"}
+    code, h, body = raw_get("/api/recent")  # 4: an empty list
+    assert code == 200 and json.loads(body) == []
+    code, h, body = raw_get("/api/holidays")  # 5: public by design, the same answer signed in and out
+    assert code == 200 and body == signed["/api/holidays"][2] and json.loads(body)["holidays"]
 
 
 def check_c(b, errs):  # an Accountant opens another member's private draft by changing the id
@@ -316,7 +381,7 @@ def clean_traps(b, errs):
 def main():
     results, ok = {}, True
     checks = [("A", check_a), ("B", check_b), ("C", check_c), ("D", check_d), ("E", check_e), ("F", check_f),
-              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j)]
+              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j), ("N", check_n)]
     only = os.environ.get("ONLY")
     with sync_playwright() as pw:
         b = pw.chromium.launch()
@@ -344,6 +409,16 @@ def main():
                 ok &= not errs
             except Exception as exc:  # noqa: BLE001
                 results["clean"] = f"error: {type(exc).__name__}: {str(exc)[:300]}"; ok = False
+        if not only or "traps" in only:
+            for fl in ([], list("ABCDEFGHIJN")):  # always on: every flag off, then every flag on
+                set_flags(fl); reset()
+                errs = []
+                try:
+                    read_traps(b, errs)
+                    results["traps " + ("on" if fl else "off")] = errs or "ok"
+                    ok &= not errs or bool(fl)  # with the bugs on, their own refusals may log
+                except Exception as exc:  # noqa: BLE001
+                    results["traps " + ("on" if fl else "off")] = f"error: {type(exc).__name__}: {str(exc)[:300]}"; ok = False
         b.close()
     set_flags(list("ABCDEFGHIJ")); reset()
     print(json.dumps(results, indent=1, ensure_ascii=False))

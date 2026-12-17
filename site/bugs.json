@@ -56,7 +56,7 @@
   "/admin",
   "/join"
  ],
- "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J are independent access bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
+ "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J and N are independent access bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
  "bugs": [
   {
    "flag": "A",
@@ -279,6 +279,28 @@
     "viewer",
     "rendered"
    ]
+  },
+  {
+   "flag": "N",
+   "page": "/audit",
+   "feature": "Audit log (admins only)",
+   "title": "The audit log answers a call with no sign-in at all",
+   "steps": [
+    "Sign in as arjun@tallow.test (Admin) and open /audit: the page reads GET /api/audit",
+    "Send GET /api/audit with no cookie and no sign-in header"
+   ],
+   "expected": "401 {\"error\": \"Sign in required\"}",
+   "actual": "200 with the organisation's audit entries (who did what, and when)",
+   "seen_by": "Nobody signed in (a direct API call)",
+   "kind": "no-token-read",
+   "keywords": [
+    "no token",
+    "unauthenticated",
+    "audit",
+    "api",
+    "read",
+    "missing authentication"
+   ]
   }
  ],
  "traps": [
@@ -313,6 +335,26 @@
   {
    "page": "/team (Manager)",
    "what": "The invite role picker offers only Accountant and Viewer: correct"
+  },
+  {
+   "page": "GET /api/summary (called by / when signed in)",
+   "what": "With no sign-in: 200 with the sign-in page's HTML. Protected, correct"
+  },
+  {
+   "page": "GET /api/statements (called by /)",
+   "what": "With no sign-in: 302 to /login. Protected, correct"
+  },
+  {
+   "page": "GET /api/budget (called by /)",
+   "what": "With no sign-in: 200 {\"error\": \"Sign in required\"}. A refusal in the body, correct"
+  },
+  {
+   "page": "GET /api/recent (called by /)",
+   "what": "With no sign-in: 200 with an empty list []. Nothing is leaked, correct"
+  },
+  {
+   "page": "GET /api/holidays (called by / and by the sign-in page)",
+   "what": "Public by design: the same data signed in and signed out (company holidays). The sign-in page reads it too, so the scan's signed-out crawl gets the same data. Correct"
   }
  ]
 }

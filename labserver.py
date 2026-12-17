@@ -5,8 +5,10 @@
 
 A site folder holds:
   public/            static files (index.html and other *.html, assets/*.js, assets/*.css)
-  api.py (optional)  def handle(method, path, query, body, flags, session) -> (status, obj)
-                     for every request under /api/ ; obj is JSON-encoded.
+  api.py (optional)  def handle(method, path, query, body, flags, session) -> (status, obj[, opts])
+                     for every request under /api/ ; obj is JSON-encoded. opts (optional) may hold
+                     {"headers": {...}} to add response headers, or {"page": "login"} to answer with
+                     that HTML page of the site instead of JSON.
   state.json         {"build": "b1", "flags": ["A", "B"]}   (re-read on every request)
 
 "Deploying" a site = writing a new state.json, or (hosted) setting the env vars LAB_FLAGS ("ABC", "BCD",
@@ -90,9 +92,16 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 body = dict(urllib.parse.parse_qsl(raw.decode()))
             sid, sess, new = self._session()
-            code, obj = _api.handle(method, path, query, body, flags, sess)
-            extra = {"Set-Cookie": f"labsid={sid}; Path=/; HttpOnly"} if new else None
-            return self._send(code, json.dumps(obj), TYPES[".json"], extra)
+            res = _api.handle(method, path, query, body, flags, sess)
+            code, obj = res[0], res[1]
+            opts = res[2] if len(res) > 2 else {}  # optional 3rd item: {"page": "login"} or {"headers": {...}}
+            extra = {"Set-Cookie": f"labsid={sid}; Path=/; HttpOnly"} if new else {}
+            extra.update(opts.get("headers", {}))
+            if opts.get("page"):  # answer an API address with one of the site's own HTML pages
+                with open(os.path.join(PUB, opts["page"] + ".html")) as f:
+                    page_html = f.read()
+                return self._send(code, self._html(page_html, build, flags), TYPES[".html"], extra)
+            return self._send(code, json.dumps(obj), TYPES[".json"], extra or None)
         m = HASHED_RE.match(path)
         if m:
             path = m.group(1) + m.group(2)

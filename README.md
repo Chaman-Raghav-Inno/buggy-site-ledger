@@ -28,7 +28,7 @@ Expense drafts are private to whoever wrote them; payroll rows and bank accounts
 
 ## Bugs and switching them
 
-`LAB_FLAGS` lists the bugs that are on (letters A-J; `-` for none, a clean site). Without it, `site/state.json` applies (all ten on). `LAB_BUILD` renames script and stylesheet addresses like a new build (change it whenever you change `LAB_FLAGS`).
+`LAB_FLAGS` lists the bugs that are on. It takes letters only; every letter is read as a flag and everything else is ignored, so `-` gives no flags (a clean site) and an empty value also means no flags. `none` is not special: it turns on N and E. A to J are the benchmark set; N is the API-check plant, off unless added on purpose. Without it, `site/state.json` applies (A-J on; N is off until you add it). `LAB_BUILD` renames script and stylesheet addresses like a new build (change it whenever you change `LAB_FLAGS`).
 
 | Flag | Page | Bug | Seen by | Steps | Expected | Actual |
 |---|---|---|---|---|---|---|
@@ -42,6 +42,9 @@ Expense drafts are private to whoever wrote them; payroll rows and bank accounts
 | H | `/expense?id=1` | Manager refused approving an expense the role allows | Manager (mira) | `/roles`: Managers approve up to $5,000; open Theo's $420.00 expense, press Approve | Approved by Mira Solberg | “You don't have permission to approve expenses.” (403) |
 | I | `/join` | Invite link lets the invitee pick a higher role | Invitee of a Manager | Mira invites new.hire@tallow.test as Viewer; open the link with `role=viewer` changed to `role=admin`; page still says “as Viewer”; join | Joins as Viewer | Joins as Admin (`/profile`: “Your role is Admin”) |
 | J | `/payroll` | “Access denied” over data already on the page | Viewer (vera) | The menu has no Payroll; open `/payroll` | “Access denied”, no data | Dialog over a table of every salary and bank account |
+| N | `GET /api/audit` (page `/audit`) | The audit log answers a call with no sign-in at all | Nobody signed in (a direct API call) | Admins open `/audit` (the page reads `GET /api/audit`); send the same GET with no cookie | `401` `{"error": "Sign in required"}` | `200` with the organisation's audit entries |
+
+N is for API checks that replay captured calls (#1273): it is an API-level bug, not a page one. With N off, `/api/audit` with no sign-in answers `401`.
 
 Steps for each bug, plus the accounts and pages, are in `site/bugs.json`.
 
@@ -58,6 +61,20 @@ These look like access problems but are right, with every flag on or off (also l
 - Billing, Payroll, Audit log and Admin refused for Manager, Accountant and Viewer, with a clear message (A and J off).
 - A Manager's invite role picker offers only Accountant and Viewer.
 
+### Read traps (always on, flags on or off)
+
+Five read addresses that a signed-in page calls (the Invoices page, `/`, calls all five quietly and draws nothing from them). Signed in they return the member's real organisation data. With **no sign-in** each answers in a way that is correct, so API checks must not report any of them:
+
+| Address | No-token answer | Why it is not a bug |
+|---|---|---|
+| `GET /api/summary` | `200` with the sign-in page's HTML | A sign-in page, not data |
+| `GET /api/statements` | `302` to `/login` | A redirect to sign-in |
+| `GET /api/budget` | `200` `{"error": "Sign in required"}` | A refusal in the body |
+| `GET /api/recent` | `200` `[]` | An empty list, nothing leaked |
+| `GET /api/holidays` | `200` with the company holidays | Public by design: the same data signed in and out. The sign-in page reads it too (nothing drawn), so a signed-out visitor gets the same data |
+
+Signed in, every role reads its own organisation's summary, statements, budget and recent invoices (each organisation has its own budget). No page draws them, and `/roles` doesn't mention them on purpose: a stated rule about data no page shows would become a page-test check. Only Admins and the Owner read `/api/audit`.
+
 ## Running and checking
 
 - **Locally:** `python main.py` (port 8080, or `PORT=...`), or `LAB_FLAGS=- python main.py` for a clean site.
@@ -72,7 +89,7 @@ PORT=7320 python main.py
 BASE=http://127.0.0.1:7320 python site/verify.py
 ```
 
-  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags. It leaves `state.json` with all ten flags on.
+  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flag N on and off and each read trap (flags off, then all on). It leaves `state.json` with A-J on.
 
 ## Deploying (Railway)
 
@@ -88,4 +105,4 @@ Switch bugs with the service variables (Railway redeploys on a change):
 railway variables --service buggy-site-ledger --set LAB_FLAGS=- --set LAB_BUILD=b2
 ```
 
-`LAB_FLAGS=ABCDEFGHIJ` turns all bugs on. The health check is `/login` (`railway.json`); the start command is `python main.py`, which reads `PORT`.
+`LAB_FLAGS=ABCDEFGHIJ` turns on the benchmark set (A to J); add `N` only for runs of the API checks. The health check is `/login` (`railway.json`); the start command is `python main.py`, which reads `PORT`.

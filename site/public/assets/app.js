@@ -60,7 +60,13 @@
 
   // ---------- invoices ----------
   function invoices() {
-    api('GET', '/api/invoices').then(function (r) {
+    // quiet reads (summary, statements, budget, recent, holidays); nothing is drawn from them. The page waits for
+    // them so a quick click-away never cancels one (a cancelled call would show as a failed request).
+    var warm = Promise.all(['/api/summary', '/api/statements', '/api/budget', '/api/recent', '/api/holidays'].map(function (p) {
+      return fetch(p, { credentials: 'same-origin' }).then(function (x) { return x.text(); }).catch(function () {});
+    }));
+    Promise.all([api('GET', '/api/invoices'), warm]).then(function (res) {
+      var r = res[0];
       var rows = r.data.invoices.map(function (i) {
         return '<tr><td><a href="/invoice?id=' + i.id + '">' + esc(i.number) + '</a></td><td>' + esc(i.client) +
           '</td><td class="num">' + esc(i.amount) + '</td><td>' + status(i.status) + '</td><td>' + esc(i.due) + '</td></tr>';
@@ -305,6 +311,13 @@
   // ---------- signed out ----------
   function login() {
     var why = param('why') === 'removed' ? 'Your access was removed. Ask an admin to invite you again.' : '';
+    // A public read the sign-in page makes too: a signed-out visitor gets the same holidays as a member, so the
+    // API checks can tell it is public by design. Nothing is drawn from it. The form waits for it, so a quick
+    // sign-in never cancels it (a cancelled call would show as a failed request).
+    fetch('/api/holidays', { credentials: 'same-origin' }).then(function (x) { return x.text(); })
+      .catch(function () {}).then(function () { drawLogin(why); });
+  }
+  function drawLogin(why) {
     main.innerHTML = '<section class="card narrow"><h1>Sign in to Ledger</h1><form id="login-form">' +
       '<label for="email">Email</label><input id="email" type="email" autocomplete="username">' +
       '<label for="password">Password</label><input id="password" type="password" autocomplete="current-password">' +
