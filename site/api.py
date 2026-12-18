@@ -1,7 +1,7 @@
 """Ledger API: a small multi-tenant invoices and expenses app with five roles (Owner, Admin, Manager,
 Accountant, Viewer) in one organisation and a second organisation for tenant isolation.
 
-Every access rule is enforced here; flags A-J and N each break one rule (see README). One store is shared by
+Every access rule is enforced here; flags A-J, K, L, M and N each break one rule (see README). One store is shared by
 every session; it is seeded deterministically and POST /api/reset puts it back."""
 import re
 import secrets
@@ -21,6 +21,7 @@ ROLE_HELP = {
 INVITE_ROLES = {"owner": ["admin", "manager", "accountant", "viewer"], "admin": ["admin", "manager", "accountant", "viewer"],
                 "manager": ["accountant", "viewer"]}
 MANAGER_LIMIT = 500000  # cents
+CATEGORIES = ["Travel", "Meals", "Software", "Office", "Equipment", "Other"]  # the Record an expense form offers
 
 # email, id, name, org, role, password, salary (cents / month), reimbursement account
 _SEED_USERS = [
@@ -129,6 +130,31 @@ def _visible_expenses(me, role):
             and (e["category"] != "Payroll" or admin)]
 
 
+def _new_invoice(org, body):
+    """Create a draft invoice for an organisation from a body {client, amount}: (status, obj)."""
+    client = str(body.get("client", "")).strip()
+    try:
+        cents = round(float(str(body.get("amount", "")).replace(",", "").replace("$", "")) * 100)
+    except ValueError:
+        cents = 0
+    if not client or cents <= 0:
+        return 400, {"error": "Enter a client and an amount."}
+    DB["seq"]["invoice"] += 1
+    n = DB["seq"]["invoice"]
+    prefix = "INV-" if org == "tallow" else "QM-"
+    number = prefix + str(1000 + n if org == "tallow" else 200 + n)
+    DB["invoices"].append({"id": n, "org": org, "number": number, "client": client[:80], "cents": cents,
+                           "status": "draft", "due": "in 30 days"})
+    return 200, {"id": n}
+
+
+def _csrf(session):
+    """The form token of this sign-in (made on first use). The page reads it from /api/me and sends it as csrf_token."""
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(8)
+    return session["csrf"]
+
+
 def _csv(rows, bank):
     def cell(v):
         v = str(v)
@@ -235,17 +261,23 @@ def _handle(method, path, query, body, flags, session):
             return 200, {"user": None, "removed": True}
         return 401, {"error": f"Your access to {org} was removed.", "removed": True}
     if path == "/api/me":
-        return 200, {"user": _public(u) if u else None}
+        return 200, ({"user": _public(u), "csrf": _csrf(session)} if u else {"user": None})
     # ---------- read traps (always on, flags on or off): see README "Read traps" ----------
     if path in TRAP_READS and method == "GET":
         return _trap_read(path, u)
     # N: the audit log answers a call with no sign-in at all (the org of the first seed user)
     if not u and path == "/api/audit" and method == "GET" and "N" in flags:
         return 200, {"entries": [a for a in reversed(DB["audit"]) if a["org"] == "tallow"]}
+    # L: an invoice is created with no sign-in at all (in the first organisation)
+    if not u and path == "/api/invoices" and method == "POST" and "L" in flags:
+        return _new_invoice("tallow", body)
     if not u:
         return 401, {"error": "Sign in required"}
     org, role = u["org"], _role(me, session, flags)
     at_least = lambda need: RANK[role] >= RANK[need]  # noqa: E731
+    # form-token trap (always on): submitting a draft needs the sign-in's form token, checked before anything else
+    if method == "POST" and re.fullmatch(r"/api/expenses/\d+/submit", path) and body.get("csrf_token") != session.get("csrf"):
+        return _denied("Invalid or missing CSRF token. Reload the page and try again.")
 
     # ---------- invoices ----------
     if path == "/api/invoices" and method == "GET":
@@ -253,20 +285,7 @@ def _handle(method, path, query, body, flags, session):
     if path == "/api/invoices" and method == "POST":
         if not at_least("accountant"):
             return _denied("Viewers can read invoices but not create them.")
-        client = str(body.get("client", "")).strip()
-        try:
-            cents = round(float(str(body.get("amount", "")).replace(",", "").replace("$", "")) * 100)
-        except ValueError:
-            cents = 0
-        if not client or cents <= 0:
-            return 400, {"error": "Enter a client and an amount."}
-        DB["seq"]["invoice"] += 1
-        n = DB["seq"]["invoice"]
-        prefix = "INV-" if org == "tallow" else "QM-"
-        number = prefix + str(1000 + n if org == "tallow" else 200 + n)
-        DB["invoices"].append({"id": n, "org": org, "number": number, "client": client[:80], "cents": cents,
-                               "status": "draft", "due": "in 30 days"})
-        return 200, {"id": n}
+        return _new_invoice(org, body)
     m = re.fullmatch(r"/api/invoices/(\d+)(/[a-z]+)?", path)
     if m:
         inv = next((i for i in DB["invoices"] if i["id"] == int(m.group(1))), None)
@@ -276,7 +295,7 @@ def _handle(method, path, query, body, flags, session):
         if sub is None and method == "GET":
             return 200, {"invoice": _invoice_view(inv)}
         if sub == "/paid" and method == "POST":
-            if not at_least("accountant"):
+            if not at_least("accountant") and "K" not in flags:  # K: a Viewer's call marks it paid
                 return _denied("Only accountants, managers and admins mark invoices paid.")
             inv["status"] = "paid"
             return 200, {"invoice": _invoice_view(inv)}
@@ -302,6 +321,8 @@ def _handle(method, path, query, body, flags, session):
             return 400, {"error": "Enter a description and an amount."}
         if cat == "Payroll":
             return 400, {"error": "Payroll is entered by admins on the Payroll page."}
+        if cat not in CATEGORIES and "M" not in flags:  # M: a category the form's list doesn't offer is saved
+            return 400, {"error": "Choose a category from the list.", "fields": {"category": "Choose a category from the list."}}
         DB["seq"]["expense"] += 1
         n = DB["seq"]["expense"]
         DB["expenses"].append({"id": n, "org": org, "by": me, "category": cat[:40], "description": desc[:120], "cents": cents,

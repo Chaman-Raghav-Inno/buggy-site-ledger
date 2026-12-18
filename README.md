@@ -28,7 +28,7 @@ Expense drafts are private to whoever wrote them; payroll rows and bank accounts
 
 ## Bugs and switching them
 
-`LAB_FLAGS` lists the bugs that are on. It takes letters only; every letter is read as a flag and everything else is ignored, so `-` gives no flags (a clean site) and an empty value also means no flags. `none` is not special: it turns on N and E. A to J are the benchmark set; N is the API-check plant, off unless added on purpose. Without it, `site/state.json` applies (A-J on; N is off until you add it). `LAB_BUILD` renames script and stylesheet addresses like a new build (change it whenever you change `LAB_FLAGS`).
+`LAB_FLAGS` lists the bugs that are on. It takes letters only; every letter is read as a flag and everything else is ignored, so `-` gives no flags (a clean site) and an empty value also means no flags. `none` is not special: it turns on N and E. A to J are the benchmark set; K, L, M and N are the API-check plants, off unless added on purpose. Without it, `site/state.json` applies (A-J on; K, L, M and N are off until you add them). `LAB_BUILD` renames script and stylesheet addresses like a new build (change it whenever you change `LAB_FLAGS`).
 
 | Flag | Page | Bug | Seen by | Steps | Expected | Actual |
 |---|---|---|---|---|---|---|
@@ -42,9 +42,12 @@ Expense drafts are private to whoever wrote them; payroll rows and bank accounts
 | H | `/expense?id=1` | Manager refused approving an expense the role allows | Manager (mira) | `/roles`: Managers approve up to $5,000; open Theo's $420.00 expense, press Approve | Approved by Mira Solberg | “You don't have permission to approve expenses.” (403) |
 | I | `/join` | Invite link lets the invitee pick a higher role | Invitee of a Manager | Mira invites new.hire@tallow.test as Viewer; open the link with `role=viewer` changed to `role=admin`; page still says “as Viewer”; join | Joins as Viewer | Joins as Admin (`/profile`: “Your role is Admin”) |
 | J | `/payroll` | “Access denied” over data already on the page | Viewer (vera) | The menu has no Payroll; open `/payroll` | “Access denied”, no data | Dialog over a table of every salary and bank account |
+| K | `POST /api/invoices/<id>/paid` (page `/invoice?id=`) | A Viewer's direct call marks an invoice paid | Viewer (vera), a direct API call | Accountants press “Mark as paid” on `/invoice?id=2`; send the same POST as Vera | `403` “Only accountants, managers and admins mark invoices paid.” | `200`; the invoice is Paid |
+| L | `POST /api/invoices` (page `/`) | An invoice is created with no sign-in at all | Nobody signed in (a direct API call) | Accountants create an invoice on `/`; send the same POST with no cookie | `401` `{"error": "Sign in required"}` | `200` `{"id": ...}`; a draft appears in Tallow Works' list |
+| M | `POST /api/expenses` (page `/expenses`) | The server saves a category the form's list doesn't offer | Accountant (theo), a direct API call | The list offers Travel, Meals, Software, Office, Equipment, Other; send the POST with category `Gambling` | `400` “Choose a category from the list.” | `200`; saved with category Gambling |
 | N | `GET /api/audit` (page `/audit`) | The audit log answers a call with no sign-in at all | Nobody signed in (a direct API call) | Admins open `/audit` (the page reads `GET /api/audit`); send the same GET with no cookie | `401` `{"error": "Sign in required"}` | `200` with the organisation's audit entries |
 
-N is for API checks that replay captured calls (#1273): it is an API-level bug, not a page one. With N off, `/api/audit` with no sign-in answers `401`.
+N, K, L and M are for API checks that replay captured calls (#1273): they are API-level bugs, not page ones. N is a no-token read, K an other-login write, L a no-token write, M a validation bypass. With N off, `/api/audit` with no sign-in answers `401`. K, L and M are off unless added on purpose; each write they allow is a record the scan made (an edit to put back, a created invoice or expense to delete). No page text states these rules, on purpose.
 
 Steps for each bug, plus the accounts and pages, are in `site/bugs.json`.
 
@@ -60,6 +63,10 @@ These look like access problems but are right, with every flag on or off (also l
 - `/` for non-admins: a toast “You don't have permission to delete invoices.” (true; the page is allowed).
 - Billing, Payroll, Audit log and Admin refused for Manager, Accountant and Viewer, with a clear message (A and J off).
 - A Manager's invite role picker offers only Accountant and Viewer.
+
+### Form-token trap (always on, flags on or off)
+
+`POST /api/expenses/<id>/submit` (“Submit for approval” on `/expense?id=`) needs the sign-in's form token: the page reads it from `/api/me` (`csrf`) and sends it in the body as `csrf_token`. Without it or with a wrong one, any signed-in login gets `403` and “Invalid or missing CSRF token. Reload the page and try again.”, and nothing changes (the token is checked before anything else, so another login's replay is refused the same way). API checks must say “could not test (form token)”: not protected, not a bug. Signed out it answers `401` as every write does.
 
 ### Read traps (always on, flags on or off)
 
@@ -89,7 +96,7 @@ PORT=7320 python main.py
 BASE=http://127.0.0.1:7320 python site/verify.py
 ```
 
-  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flag N on and off and each read trap (flags off, then all on). It leaves `state.json` with A-J on.
+  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flags K, L, M and N on and off, each read trap and the form-token trap (flags off, then all on). It leaves `state.json` with A-J on. `python site/verify.py --snapshot` writes nothing and prints a stable hash of all the data (each account reads its own invoices, expenses, members, and payroll and audit where its role may): equal before and after a scan means the clean-up restored everything. The hash depends on which flags are on, and `POST /api/reset` returns it to the seed's value.
 
 ## Deploying (Railway)
 
@@ -105,4 +112,4 @@ Switch bugs with the service variables (Railway redeploys on a change):
 railway variables --service buggy-site-ledger --set LAB_FLAGS=- --set LAB_BUILD=b2
 ```
 
-`LAB_FLAGS=ABCDEFGHIJ` turns on the benchmark set (A to J); add `N` only for runs of the API checks. The health check is `/login` (`railway.json`); the start command is `python main.py`, which reads `PORT`.
+`LAB_FLAGS=ABCDEFGHIJ` turns on the benchmark set (A to J); add `K`, `L`, `M` and `N` only for runs of the API checks. The health check is `/login` (`railway.json`); the start command is `python main.py`, which reads `PORT`.
