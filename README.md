@@ -47,7 +47,12 @@ Expense drafts are private to whoever wrote them; payroll rows and bank accounts
 | M | `POST /api/expenses` (page `/expenses`) | The server saves a category the form's list doesn't offer | Accountant (theo), a direct API call | The list offers Travel, Meals, Software, Office, Equipment, Other; send the POST with category `Gambling` | `400` “Choose a category from the list.” | `200`; saved with category Gambling |
 | N | `GET /api/audit` (page `/audit`) | The audit log answers a call with no sign-in at all | Nobody signed in (a direct API call) | Admins open `/audit` (the page reads `GET /api/audit`); send the same GET with no cookie | `401` `{"error": "Sign in required"}` | `200` with the organisation's audit entries |
 
-N, K, L and M are for API checks that replay captured calls (#1273): they are API-level bugs, not page ones. N is a no-token read, K an other-login write, L a no-token write, M a validation bypass. With N off, `/api/audit` with no sign-in answers `401`. K, L and M are off unless added on purpose; each write they allow is a record the scan made (an edit to put back, a created invoice or expense to delete). No page text states these rules, on purpose.
+N, K, L and M are for API checks that replay captured calls (#1273): they are API-level bugs, not page ones. N is a no-token read, K an other-login write, L a no-token write, M a validation bypass. With N off, `/api/audit` with no sign-in answers `401`. K, L and M are off unless added on purpose; each write they allow is a record the scan made. Clean-up: K is an edit to put back (an invoice's status); L makes an invoice, which an admin's observed delete removes. **Expenses can't be deleted anywhere on this site** (no page or call), so M's expected clean-up result is "not restored" (the saved expense stays until `POST /api/reset`); a delete control was ruled out because it would change the page-test benchmark.
+
+**Notes for QA (API checks):**
+- K's address `/api/invoices/<id>/paid` must not match the engine's billing/payment skip words; if it does, K is never tried.
+- `/api/me` gains a `csrf` field when signed in. It is a token: it must not reach a report, log or run file.
+- Undoing K or L needs an admin invoice delete the scan has observed (the page's own delete, `POST /api/invoices/<id>/delete`); with none observed, the change is "not restored". No page text states these rules, on purpose.
 
 Steps for each bug, plus the accounts and pages, are in `site/bugs.json`.
 
@@ -96,7 +101,7 @@ PORT=7320 python main.py
 BASE=http://127.0.0.1:7320 python site/verify.py
 ```
 
-  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flags K, L, M and N on and off, each read trap and the form-token trap (flags off, then all on). It leaves `state.json` with A-J on. `python site/verify.py --snapshot` writes nothing and prints a stable hash of all the data (each account reads its own invoices, expenses, members, and payroll and audit where its role may): equal before and after a scan means the clean-up restored everything. The hash depends on which flags are on, and `POST /api/reset` returns it to the seed's value.
+  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flags K, L, M and N on and off, each read trap and the form-token trap (flags off, then all on). It leaves `state.json` with A-J on. `python site/verify.py --snapshot` writes nothing and prints a stable hash of the data tables (each account reads its own invoices, expenses, members, and payroll where its role may); the audit log is left out of the hash and its row count is printed apart: equal before and after a scan means the clean-up restored everything. The hash depends on which flags are on, and `POST /api/reset` returns it to the seed's value.
 
 ## Deploying (Railway)
 

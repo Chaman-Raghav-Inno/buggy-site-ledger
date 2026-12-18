@@ -223,6 +223,14 @@ def form_token(b, errs):
         code, res = raw("POST", "/api/expenses/6/submit", {}, cookie_of(vera))  # another login: the token is checked first
     assert code == 403 and "CSRF token" in res["error"], (code, res)
     vera.close()
+    fresh = b.new_context()  # a fresh sign-in that never loaded a page: no token was made yet, so none must pass
+    fp = fresh.new_page(); fp.goto(BASE + "/login")
+    fck = "; ".join(f"{c['name']}={c['value']}" for c in fresh.cookies())
+    with Expected(errs):
+        assert raw("POST", "/api/login", {"email": ACC["theo"][0], "password": ACC["theo"][1]}, fck)[0] == 200
+        code, res = raw("POST", "/api/expenses/6/submit", {}, fck)
+    fresh.close()
+    assert code == 403 and "CSRF token" in res["error"], (code, res)
     code, res = raw("POST", "/api/expenses/6/submit")  # signed out: refused for not signing in
     assert code == 401 and res == {"error": "Sign in required"}, (code, res)
     assert "Printer paper" in theo.go("/expenses").inner_text("#exp-table") and "Draft" in theo.go("/expense?id=6").inner_text("#x-status")
@@ -468,8 +476,8 @@ def clean_traps(b, errs):
 
 
 def snapshot():
-    """A stable hash of all the data: every account reads its own invoices, expenses (its private drafts too), members,
-    and payroll and the audit log where its role may. Nothing is written. Sessions and form tokens are not part of it."""
+    """A stable hash of the data tables: every account reads its own invoices, expenses (its private drafts too), members
+    and payroll where its role may. The audit log is left out of the hash (the row count is printed apart). Nothing is written. Sessions and form tokens are not part of it."""
     u = urllib.parse.urlsplit(BASE)
     data = {}
     for who, (email, password) in ACC.items():
@@ -482,12 +490,16 @@ def snapshot():
         if code != 200:
             data[who] = {"login": code}
             continue
+        if who == "olive":
+            cookie = ck
         data[who] = {path: raw("GET", path, cookie=ck) for path in
-                     ("/api/invoices", "/api/expenses", "/api/members", "/api/payroll", "/api/audit")}
+                     ("/api/invoices", "/api/expenses", "/api/members", "/api/payroll")}
     blob = json.dumps(data, sort_keys=True, ensure_ascii=False)
     h = hashlib.sha256(blob.encode()).hexdigest()
+    audit = raw("GET", "/api/audit", cookie=cookie)[1]  # the log grows with every action, so it is counted, not hashed
     print("snapshot sha256 " + h)
-    print(json.dumps({"accounts": len(data), "logins_refused": [w for w, o in data.items() if "login" in o]}))
+    print(json.dumps({"accounts": len(data), "logins_refused": [w for w, o in data.items() if "login" in o],
+                      "audit_rows_tallow": len(audit.get("entries", [])) if isinstance(audit, dict) else None}))
     return h
 
 

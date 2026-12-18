@@ -276,7 +276,7 @@ def _handle(method, path, query, body, flags, session):
     org, role = u["org"], _role(me, session, flags)
     at_least = lambda need: RANK[role] >= RANK[need]  # noqa: E731
     # form-token trap (always on): submitting a draft needs the sign-in's form token, checked before anything else
-    if method == "POST" and re.fullmatch(r"/api/expenses/\d+/submit", path) and body.get("csrf_token") != session.get("csrf"):
+    if method == "POST" and re.fullmatch(r"/api/expenses/\d+/submit", path) and (not session.get("csrf") or body.get("csrf_token") != session.get("csrf")):
         return _denied("Invalid or missing CSRF token. Reload the page and try again.")
 
     # ---------- invoices ----------
