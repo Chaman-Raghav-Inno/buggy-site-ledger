@@ -479,7 +479,7 @@ def snapshot():
     """A stable hash of the data tables: every account reads its own invoices, expenses (its private drafts too), members
     and payroll where its role may. The audit log is left out of the hash (the row count is printed apart). Nothing is written. Sessions and form tokens are not part of it."""
     u = urllib.parse.urlsplit(BASE)
-    data = {}
+    data, cookie = {}, None
     for who, (email, password) in ACC.items():
         c = http.client.HTTPConnection(u.hostname, u.port, timeout=15)
         c.request("GET", "/api/me")  # a first call makes the session cookie
@@ -496,10 +496,10 @@ def snapshot():
                      ("/api/invoices", "/api/expenses", "/api/members", "/api/payroll")}
     blob = json.dumps(data, sort_keys=True, ensure_ascii=False)
     h = hashlib.sha256(blob.encode()).hexdigest()
-    audit = raw("GET", "/api/audit", cookie=cookie)[1]  # the log grows with every action, so it is counted, not hashed
+    audit = raw("GET", "/api/audit", cookie=cookie)[1] if cookie else None  # counted, not hashed: it grows with every action
     print("snapshot sha256 " + h)
     print(json.dumps({"accounts": len(data), "logins_refused": [w for w, o in data.items() if "login" in o],
-                      "audit_rows_tallow": len(audit.get("entries", [])) if isinstance(audit, dict) else None}))
+                      "audit_rows_tallow": len(audit.get("entries", [])) if isinstance(audit, dict) else "skipped (the Owner could not sign in)"}))
     return h
 
 

@@ -302,7 +302,7 @@
     "paid",
     "authorization"
    ],
-   "cleanup": "K: put the invoice's status back"
+   "cleanup": "No call un-marks a paid invoice: undone by deleting the invoice the scan made (needs an admin invoice delete the scan has seen)"
   },
   {
    "flag": "L",

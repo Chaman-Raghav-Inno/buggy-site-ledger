@@ -52,7 +52,7 @@ N, K, L and M are for API checks that replay captured calls (#1273): they are AP
 **Notes for QA (API checks):**
 - K's address `/api/invoices/<id>/paid` must not match the engine's billing/payment skip words; if it does, K is never tried.
 - `/api/me` gains a `csrf` field when signed in. It is a token: it must not reach a report, log or run file.
-- Undoing K or L needs an admin invoice delete the scan has observed (the page's own delete, `POST /api/invoices/<id>/delete`); with none observed, the change is "not restored". No page text states these rules, on purpose.
+- Undoing K or L needs an admin invoice delete the scan has observed (no call un-marks a paid invoice; the page's own delete, `POST /api/invoices/<id>/delete`); with none observed, the change is "not restored". No page text states these rules, on purpose.
 
 Steps for each bug, plus the accounts and pages, are in `site/bugs.json`.
 
