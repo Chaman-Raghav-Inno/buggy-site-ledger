@@ -3,6 +3,7 @@
   var page = document.body.getAttribute('data-page');
   var main = document.getElementById('main');
   var me = null;
+  var csrf = '';
   var RANK = { viewer: 1, accountant: 2, manager: 3, admin: 4, owner: 5 };
 
   function esc(s) {
@@ -160,7 +161,7 @@
         '</dd></dl><p class="msg" id="x-msg" role="alert"></p><p>' + actions + '</p></section>';
       function act(btn, sub) {
         if ($(btn)) $(btn).onclick = function () {
-          api('POST', '/api/expenses/' + e.id + '/' + sub).then(function (x) {
+          api('POST', '/api/expenses/' + e.id + '/' + sub, sub === 'submit' ? { csrf_token: csrf } : undefined).then(function (x) {
             if (x.status === 200) location.reload(); else $('x-msg').textContent = x.data.error;
           });
         };
@@ -358,6 +359,7 @@
   if (page === 'join') { join(); return; }
   api('GET', '/api/me').then(function (r) {
     me = r.data.user;
+    csrf = r.data.csrf || '';
     if (!me) {
       location.href = '/login?' + (r.data.removed ? 'why=removed&' : '') + 'next=' + encodeURIComponent(location.pathname + location.search);
       return;
