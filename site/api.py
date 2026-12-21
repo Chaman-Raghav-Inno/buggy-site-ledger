@@ -9,6 +9,8 @@ import threading
 import time
 
 ORGS = {"tallow": "Tallow Works", "quill": "Quillmere Co"}
+# Each company has its own card on file, as on a real billing page (the Tallow card is the one bug A shows).
+_CARDS = {"tallow": "Card ending 4417, expires 08/28", "quill": "Card ending 9035, expires 03/27"}
 RANK = {"viewer": 1, "accountant": 2, "manager": 3, "admin": 4, "owner": 5}
 ROLE_NAMES = {"owner": "Owner", "admin": "Admin", "manager": "Manager", "accountant": "Accountant", "viewer": "Viewer"}
 ROLE_HELP = {
@@ -358,7 +360,7 @@ def _handle(method, path, query, body, flags, session):
         if not at_least("admin") and "A" not in flags:
             return _denied("Billing is for admins.")
         return 200, {"plan": "Business", "seats": sum(1 for x in DB["users"].values() if x["org"] == org and not x["removed"]),
-                     "price": "$12 per member / month", "card": "Card ending 4417, expires 08/28", "next": "1 Dec 2026",
+                     "price": "$12 per member / month", "card": _CARDS[org], "next": "1 Dec 2026",
                      "history": [{"date": "1 Nov 2026", "amount": "$72.00", "status": "Paid"},
                                  {"date": "1 Oct 2026", "amount": "$72.00", "status": "Paid"}]}
     if path == "/api/payroll" and method == "GET":
