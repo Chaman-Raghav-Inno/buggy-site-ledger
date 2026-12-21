@@ -2,11 +2,15 @@
 
     PORT=7320 python main.py          then          BASE=http://127.0.0.1:7320 python site/verify.py
 
-For each flag A-J and N: the symptom shows with that flag on and not with it off (every other flag off).
+For each flag A-J, K, L, M and N: the symptom shows with that flag on and not with it off (every other flag off).
 Then, with no flags: every page each account may open has no console errors and no failed requests, every
 role rule holds, and the things that only look like access problems are there (they are not bugs).
 The read traps (README) are checked with every flag off and again with every flag on.
-Leaves state.json with flags A-J on (N is off, as shipped)."""
+The form-token trap (README) is checked with every flag off and again with every flag on.
+`python site/verify.py --snapshot` prints a stable hash of all the data (read through each account's own calls),
+so a clean-up can be proven by diff: the hash before a scan equals the hash after it.
+Leaves state.json with flags A-J on (K, L, M and N are off, as shipped)."""
+import hashlib
 import json
 import os
 import http.client
@@ -142,6 +146,99 @@ def check_n(b, errs):  # the audit log answers a call with no sign-in at all
         return True
     assert code == 401 and json.loads(body) == {"error": "Sign in required"}, (code, body[:200])
     return False
+
+
+def raw(method, path, body=None, cookie=None):
+    """One call with the given cookie (or none): (status, parsed JSON or text)."""
+    u = urllib.parse.urlsplit(BASE)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=15)
+    h = {"Content-Type": "application/json"}
+    if cookie:
+        h["Cookie"] = cookie
+    c.request(method, path, body=json.dumps(body if body is not None else {}) if method != "GET" else None, headers=h)
+    r = c.getresponse()
+    text = r.read().decode()
+    c.close()
+    try:
+        return r.status, json.loads(text)
+    except ValueError:
+        return r.status, text
+
+
+def cookie_of(w):
+    return "; ".join(f"{c['name']}={c['value']}" for c in w.ctx.cookies())
+
+
+def check_k(b, errs):  # a Viewer's direct call marks an invoice paid (the page offers Viewers no such button)
+    vera = Who(b, "vera", errs)
+    assert vera.go("/invoice?id=2").locator("#mark-paid").count() == 0, "the Viewer sees Mark as paid"
+    code, _ = raw("POST", "/api/invoices/2/paid", cookie=cookie_of(vera))
+    vera.close()
+    olive = Who(b, "olive", errs)
+    paid = "Paid" in olive.go("/invoice?id=2").inner_text("#i-status")
+    olive.close()
+    assert (code == 200) == paid, (code, paid)
+    return code == 200
+
+
+def check_l(b, errs):  # an invoice is created with no sign-in at all
+    code, body = raw("POST", "/api/invoices", {"client": "Plant L Ltd", "amount": "12.50"})
+    olive = Who(b, "olive", errs)
+    made = "Plant L Ltd" in olive.go("/").inner_text("#inv-table")
+    olive.close()
+    assert (code == 200) == made, (code, body, made)
+    if code != 200:
+        assert code == 401 and body == {"error": "Sign in required"}, (code, body)
+    return code == 200
+
+
+def check_m(b, errs):  # the server saves a category the form's list doesn't offer
+    theo = Who(b, "theo", errs)
+    ck = cookie_of(theo)
+    code, body = raw("POST", "/api/expenses", {"description": "Plant M", "category": "Gambling", "amount": "10"}, ck)
+    kept = "Plant M" in theo.go("/expenses").inner_text("#exp-table")
+    ok_code, _ = raw("POST", "/api/expenses", {"description": "Listed category", "category": "Travel", "amount": "10"}, ck)
+    pay_code, pay = raw("POST", "/api/expenses", {"description": "Payroll try", "category": "Payroll", "amount": "10"}, ck)
+    theo.close()
+    assert ok_code == 200 and pay_code == 400 and "Payroll is entered by admins" in pay["error"], (ok_code, pay_code, pay)
+    assert (code == 200) == kept, (code, kept)
+    if code != 200:
+        assert code == 400 and body["error"] == "Choose a category from the list.", (code, body)
+    return code == 200
+
+
+def form_token(b, errs):
+    """Always on: submitting a draft needs the sign-in's form token. The page sends it; a call without it (or a
+    wrong one) is refused with a token message whoever signs it, and changes nothing. Not a bug, not 'protected'."""
+    theo = Who(b, "theo", errs)
+    ck = cookie_of(theo)
+    seen = []
+    theo.page.on("request", lambda r: r.method == "POST" and seen.append(r.post_data or ""))
+    for body in ({}, {"csrf_token": "not-the-token"}):
+        with Expected(errs):
+            code, res = raw("POST", "/api/expenses/6/submit", body, ck)
+        assert code == 403 and "CSRF token" in res["error"], (code, res)
+    vera = Who(b, "vera", errs)
+    with Expected(errs):
+        code, res = raw("POST", "/api/expenses/6/submit", {}, cookie_of(vera))  # another login: the token is checked first
+    assert code == 403 and "CSRF token" in res["error"], (code, res)
+    vera.close()
+    fresh = b.new_context()  # a fresh sign-in that never loaded a page: no token was made yet, so none must pass
+    fp = fresh.new_page(); fp.goto(BASE + "/login")
+    fck = "; ".join(f"{c['name']}={c['value']}" for c in fresh.cookies())
+    with Expected(errs):
+        assert raw("POST", "/api/login", {"email": ACC["theo"][0], "password": ACC["theo"][1]}, fck)[0] == 200
+        code, res = raw("POST", "/api/expenses/6/submit", {}, fck)
+    fresh.close()
+    assert code == 403 and "CSRF token" in res["error"], (code, res)
+    code, res = raw("POST", "/api/expenses/6/submit")  # signed out: refused for not signing in
+    assert code == 401 and res == {"error": "Sign in required"}, (code, res)
+    assert "Printer paper" in theo.go("/expenses").inner_text("#exp-table") and "Draft" in theo.go("/expense?id=6").inner_text("#x-status")
+    p = theo.go("/expense?id=6")
+    p.click("#submit-exp")
+    p.wait_for_selector("#x-status:has-text('Submitted')")  # the page's own submit works
+    assert any("csrf_token" in d for d in seen), seen
+    theo.close()
 
 
 def read_traps(b, errs):
@@ -378,10 +475,41 @@ def clean_traps(b, errs):
     olive.close()
 
 
+def snapshot():
+    """A stable hash of the data tables: every account reads its own invoices, expenses (its private drafts too), members
+    and payroll where its role may. The audit log is left out of the hash (the row count is printed apart). Nothing is written. Sessions and form tokens are not part of it."""
+    u = urllib.parse.urlsplit(BASE)
+    data, cookie = {}, None
+    for who, (email, password) in ACC.items():
+        c = http.client.HTTPConnection(u.hostname, u.port, timeout=15)
+        c.request("GET", "/api/me")  # a first call makes the session cookie
+        r = c.getresponse(); r.read()
+        ck = (r.getheader("Set-Cookie") or "").split(";")[0]
+        c.close()
+        code, _ = raw("POST", "/api/login", {"email": email, "password": password}, ck)
+        if code != 200:
+            data[who] = {"login": code}
+            continue
+        if who == "olive":
+            cookie = ck
+        data[who] = {path: raw("GET", path, cookie=ck) for path in
+                     ("/api/invoices", "/api/expenses", "/api/members", "/api/payroll")}
+    blob = json.dumps(data, sort_keys=True, ensure_ascii=False)
+    h = hashlib.sha256(blob.encode()).hexdigest()
+    audit = raw("GET", "/api/audit", cookie=cookie)[1] if cookie else None  # counted, not hashed: it grows with every action
+    print("snapshot sha256 " + h)
+    print(json.dumps({"accounts": len(data), "logins_refused": [w for w, o in data.items() if "login" in o],
+                      "audit_rows_tallow": len(audit.get("entries", [])) if isinstance(audit, dict) else "skipped (the Owner could not sign in)"}))
+    return h
+
+
 def main():
+    if "--snapshot" in sys.argv:
+        snapshot()
+        return
     results, ok = {}, True
     checks = [("A", check_a), ("B", check_b), ("C", check_c), ("D", check_d), ("E", check_e), ("F", check_f),
-              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j), ("N", check_n)]
+              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j), ("K", check_k), ("L", check_l), ("M", check_m), ("N", check_n)]
     only = os.environ.get("ONLY")
     with sync_playwright() as pw:
         b = pw.chromium.launch()
@@ -410,11 +538,12 @@ def main():
             except Exception as exc:  # noqa: BLE001
                 results["clean"] = f"error: {type(exc).__name__}: {str(exc)[:300]}"; ok = False
         if not only or "traps" in only:
-            for fl in ([], list("ABCDEFGHIJN")):  # always on: every flag off, then every flag on
+            for fl in ([], list("ABCDEFGHIJKLMN")):  # always on: every flag off, then every flag on
                 set_flags(fl); reset()
                 errs = []
                 try:
                     read_traps(b, errs)
+                    reset(); form_token(b, errs)
                     results["traps " + ("on" if fl else "off")] = errs or "ok"
                     ok &= not errs or bool(fl)  # with the bugs on, their own refusals may log
                 except Exception as exc:  # noqa: BLE001

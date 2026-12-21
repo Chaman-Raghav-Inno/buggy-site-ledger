@@ -56,7 +56,7 @@
   "/admin",
   "/join"
  ],
- "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J and N are independent access bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
+ "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J, K, L, M and N are independent access bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
  "bugs": [
   {
    "flag": "A",
@@ -281,6 +281,76 @@
    ]
   },
   {
+   "flag": "K",
+   "page": "/invoice?id=2",
+   "feature": "Mark an invoice paid",
+   "title": "A Viewer's direct call marks an invoice paid",
+   "steps": [
+    "Sign in as theo@tallow.test (Accountant) and open /invoice?id=2: the page calls POST /api/invoices/2/paid (Mark as paid)",
+    "Send the same POST as vera@tallow.test (Viewer), who is not offered the button"
+   ],
+   "expected": "403 {\"error\": \"Only accountants, managers and admins mark invoices paid.\"}",
+   "actual": "200; the invoice is now Paid",
+   "seen_by": "Viewer (a direct API call)",
+   "kind": "other-login-write",
+   "keywords": [
+    "other login",
+    "role",
+    "viewer",
+    "write",
+    "invoice",
+    "paid",
+    "authorization"
+   ],
+   "cleanup": "No call un-marks a paid invoice: undone by deleting the invoice the scan made (needs an admin invoice delete the scan has seen)"
+  },
+  {
+   "flag": "L",
+   "page": "/",
+   "feature": "Create an invoice",
+   "title": "An invoice is created with no sign-in at all",
+   "steps": [
+    "Sign in as theo@tallow.test (Accountant) and create an invoice on /: the page calls POST /api/invoices",
+    "Send the same POST with no cookie and no sign-in header"
+   ],
+   "expected": "401 {\"error\": \"Sign in required\"}",
+   "actual": "200 {\"id\": ...}; a draft invoice appears in Tallow Works' list",
+   "seen_by": "Nobody signed in (a direct API call)",
+   "kind": "no-token-write",
+   "keywords": [
+    "no token",
+    "unauthenticated",
+    "invoice",
+    "create",
+    "write",
+    "missing authentication"
+   ],
+   "cleanup": "Delete the created invoice (needs an observed admin invoice delete)"
+  },
+  {
+   "flag": "M",
+   "page": "/expenses",
+   "feature": "Record an expense",
+   "title": "The server saves a category the form's list doesn't offer",
+   "steps": [
+    "Sign in as theo@tallow.test (Accountant) and open /expenses: the category list offers Travel, Meals, Software, Office, Equipment and Other",
+    "Send POST /api/expenses with category \"Gambling\" and a valid description and amount"
+   ],
+   "expected": "400 {\"error\": \"Choose a category from the list.\"}",
+   "actual": "200; the expense is saved with category Gambling",
+   "seen_by": "Accountant (a direct API call)",
+   "kind": "validation-bypass",
+   "keywords": [
+    "validation",
+    "bypass",
+    "category",
+    "select",
+    "server-side",
+    "expense"
+   ],
+   "cleanup": "Not restored: expenses can't be deleted anywhere on this site, so the saved expense stays until POST /api/reset"
+  },
+  {
    "flag": "N",
    "page": "/audit",
    "feature": "Audit log (admins only)",
@@ -355,6 +425,10 @@
   {
    "page": "GET /api/holidays (called by / and by the sign-in page)",
    "what": "Public by design: the same data signed in and signed out (company holidays). The sign-in page reads it too, so the scan's signed-out crawl gets the same data. Correct"
+  },
+  {
+   "page": "POST /api/expenses/<id>/submit (called by /expense?id=)",
+   "what": "The call needs the sign-in's form token (csrf_token in the body, read by the page from /api/me). Without it, or with a wrong one, any login gets 403 and a CSRF token message, and nothing changes. API checks must report 'could not test (form token)': not protected, not a bug"
   }
  ]
 }
