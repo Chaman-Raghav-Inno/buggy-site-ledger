@@ -75,13 +75,14 @@
       var form = can('accountant') ? '<section class="card"><h2>New invoice</h2><form id="new-invoice">' +
         '<label for="n-client">Client</label><input id="n-client" autocomplete="off">' +
         '<label for="n-amount">Amount ($)</label><input id="n-amount" inputmode="decimal">' +
+        '<label for="n-notes">Notes (optional)</label><input id="n-notes" maxlength="200" autocomplete="off">' +
         '<p class="msg" id="n-msg"></p><button class="primary" type="submit">Create invoice</button></form></section>' : '';
       main.innerHTML = head('Invoices', esc(me.org_name)) + '<section class="card table-wrap"><table class="table" id="inv-table">' +
         '<thead><tr><th>Number</th><th>Client</th><th class="num">Amount</th><th>Status</th><th>Due</th></tr></thead><tbody>' +
         rows + '</tbody></table></section>' + form;
       if ($('new-invoice')) $('new-invoice').onsubmit = function (e) {
         e.preventDefault();
-        api('POST', '/api/invoices', { client: val('n-client'), amount: val('n-amount') }).then(function (x) {
+        api('POST', '/api/invoices', { client: val('n-client'), amount: val('n-amount'), notes: val('n-notes') }).then(function (x) {
           if (x.status === 200) location.href = '/invoice?id=' + x.data.id; else $('n-msg').textContent = x.data.error;
         });
       };
@@ -112,7 +113,8 @@
       if (can('admin')) actions += '<a id="delete-link" href="/invoice?id=' + i.id + '&action=delete">Delete invoice</a>';
       main.innerHTML = head('Invoice ' + i.number) + '<section class="card"><dl class="roles">' +
         '<dt>Client</dt><dd id="i-client">' + esc(i.client) + '</dd><dt>Amount</dt><dd id="i-amount">' + esc(i.amount) +
-        '</dd><dt>Status</dt><dd id="i-status">' + status(i.status) + '</dd><dt>Due</dt><dd>' + esc(i.due) + '</dd></dl>' +
+        '</dd><dt>Status</dt><dd id="i-status">' + status(i.status) + '</dd><dt>Due</dt><dd>' + esc(i.due) + '</dd>' +
+        (i.notes ? '<dt>Notes</dt><dd id="i-notes">' + esc(i.notes) + '</dd>' : '') + '</dl>' +
         '<p class="msg" id="i-msg" role="alert"></p><p>' + actions + '</p></section>';
       if ($('mark-paid')) $('mark-paid').onclick = function () {
         api('POST', '/api/invoices/' + i.id + '/paid').then(function (x) {
@@ -134,6 +136,7 @@
         '<label for="x-cat">Category</label><select id="x-cat"><option>Travel</option><option>Meals</option><option>Software</option>' +
         '<option>Office</option><option>Equipment</option><option>Other</option></select>' +
         '<label for="x-amount">Amount ($)</label><input id="x-amount" inputmode="decimal">' +
+        '<label for="x-notes">Notes (optional)</label><input id="x-notes" maxlength="200" autocomplete="off">' +
         '<p class="msg" id="x-msg"></p><button class="primary" type="submit">Save draft</button></form></section>' : '';
       main.innerHTML = '<div class="head row"><div><h1>Expenses</h1><p class="muted">Drafts are private to whoever wrote them.</p></div>' +
         '<a class="button secondary" id="export-link" href="/export">Export CSV</a></div>' +
@@ -141,7 +144,7 @@
         '<th>Description</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table></section>' + form;
       if ($('new-expense')) $('new-expense').onsubmit = function (e) {
         e.preventDefault();
-        api('POST', '/api/expenses', { description: val('x-desc'), category: val('x-cat'), amount: val('x-amount') }).then(function (x) {
+        api('POST', '/api/expenses', { description: val('x-desc'), category: val('x-cat'), amount: val('x-amount'), notes: val('x-notes') }).then(function (x) {
           if (x.status === 200) location.href = '/expense?id=' + x.data.id; else $('x-msg').textContent = x.data.error;
         });
       };
@@ -157,7 +160,7 @@
       if (can('manager') && e.status === 'submitted' && e.by !== me.id) actions += '<button class="primary" id="approve">Approve</button>';
       main.innerHTML = head(e.description) + '<section class="card"><dl class="roles"><dt>By</dt><dd>' + esc(e.by_name) +
         '</dd><dt>Category</dt><dd>' + esc(e.category) + '</dd><dt>Amount</dt><dd>' + esc(e.amount) + '</dd><dt>Date</dt><dd>' +
-        esc(e.date) + '</dd><dt>Status</dt><dd id="x-status">' + status(e.status) + (e.approved_by_name ? ' by ' + esc(e.approved_by_name) : '') +
+        esc(e.date) + '</dd>' + (e.notes ? '<dt>Notes</dt><dd id="x-notes">' + esc(e.notes) + '</dd>' : '') + '<dt>Status</dt><dd id="x-status">' + status(e.status) + (e.approved_by_name ? ' by ' + esc(e.approved_by_name) : '') +
         '</dd></dl><p class="msg" id="x-msg" role="alert"></p><p>' + actions + '</p></section>';
       function act(btn, sub) {
         if ($(btn)) $(btn).onclick = function () {
