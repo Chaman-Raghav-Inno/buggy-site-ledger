@@ -3,6 +3,7 @@ Accountant, Viewer) in one organisation and a second organisation for tenant iso
 
 Every access rule is enforced here; flags A-J, K, L, M and N each break one rule (see README). One store is shared by
 every session; it is seeded deterministically and POST /api/reset puts it back."""
+import json
 import re
 import secrets
 import threading
@@ -133,7 +134,8 @@ def _visible_expenses(me, role):
 def _notes(body):
     """The optional free-text note a create may carry: trimmed, at most 200 characters, kept only when given (so records
     made without one look as they always did)."""
-    note = str(body.get("notes") or "").strip()[:200]
+    raw = body.get("notes")
+    note = (json.dumps(raw, ensure_ascii=False) if isinstance(raw, (dict, list)) else "" if raw is None else str(raw)).strip()[:200]
     return {"notes": note} if note else {}
 
 
