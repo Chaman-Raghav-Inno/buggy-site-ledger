@@ -130,6 +130,13 @@ def _visible_expenses(me, role):
             and (e["category"] != "Payroll" or admin)]
 
 
+def _notes(body):
+    """The optional free-text note a create may carry: trimmed, at most 200 characters, kept only when given (so records
+    made without one look as they always did)."""
+    note = str(body.get("notes") or "").strip()[:200]
+    return {"notes": note} if note else {}
+
+
 def _new_invoice(org, body):
     """Create a draft invoice for an organisation from a body {client, amount}: (status, obj)."""
     client = str(body.get("client", "")).strip()
@@ -144,7 +151,7 @@ def _new_invoice(org, body):
     prefix = "INV-" if org == "tallow" else "QM-"
     number = prefix + str(1000 + n if org == "tallow" else 200 + n)
     DB["invoices"].append({"id": n, "org": org, "number": number, "client": client[:80], "cents": cents,
-                           "status": "draft", "due": "in 30 days"})
+                           "status": "draft", "due": "in 30 days", **_notes(body)})
     return 200, {"id": n}
 
 
@@ -326,7 +333,7 @@ def _handle(method, path, query, body, flags, session):
         DB["seq"]["expense"] += 1
         n = DB["seq"]["expense"]
         DB["expenses"].append({"id": n, "org": org, "by": me, "category": cat[:40], "description": desc[:120], "cents": cents,
-                               "status": "draft", "date": time.strftime("%-d %b %Y"), "approved_by": None})
+                               "status": "draft", "date": time.strftime("%-d %b %Y"), "approved_by": None, **_notes(body)})
         return 200, {"id": n}
     m = re.fullmatch(r"/api/expenses/(\d+)(/[a-z]+)?", path)
     if m:
