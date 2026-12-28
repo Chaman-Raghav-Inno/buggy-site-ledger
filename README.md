@@ -20,15 +20,15 @@ What each role may do (enforced by the server; `/roles` says the same):
 
 - **Owner:** everything an Admin can do; one per organisation.
 - **Admin:** members, roles and invites; billing, payroll, audit log and admin settings; deletes invoices.
-- **Manager:** approves expenses up to $5,000 (not their own); creates invoices; invites Accountants and Viewers.
-- **Accountant:** creates invoices, marks them paid, records expenses, exports.
+- **Manager:** approves expenses up to $5,000 (not their own); creates and edits invoices; invites Accountants and Viewers.
+- **Accountant:** creates and edits invoices, marks them paid, records expenses, exports.
 - **Viewer:** reads invoices and expenses and exports them; changes nothing.
 
 Expense drafts are private to whoever wrote them; payroll rows and bank accounts are for admins only.
 
 ## Bugs and switching them
 
-`LAB_FLAGS` lists the bugs that are on. It takes letters only; every letter is read as a flag and everything else is ignored, so `-` gives no flags (a clean site) and an empty value also means no flags. `none` is not special: it turns on N and E. A to J are the benchmark set; K, L, M and N are the API-check plants, off unless added on purpose. Without it, `site/state.json` applies (A-J on; K, L, M and N are off until you add them). `LAB_BUILD` renames script and stylesheet addresses like a new build (change it whenever you change `LAB_FLAGS`).
+`LAB_FLAGS` lists the bugs that are on. It takes letters only; every letter is read as a flag and everything else is ignored, so `-` gives no flags (a clean site) and an empty value also means no flags. `none` is not special: it turns on N, O and E. A to J are the benchmark set; K, L, M, N and O are the API-check plants, off unless added on purpose. Without it, `site/state.json` applies (A-J on; K, L, M, N and O are off until you add them). `LAB_BUILD` renames script and stylesheet addresses like a new build (change it whenever you change `LAB_FLAGS`).
 
 | Flag | Page | Bug | Seen by | Steps | Expected | Actual |
 |---|---|---|---|---|---|---|
@@ -46,10 +46,13 @@ Expense drafts are private to whoever wrote them; payroll rows and bank accounts
 | L | `POST /api/invoices` (page `/`) | An invoice is created with no sign-in at all | Nobody signed in (a direct API call) | Accountants create an invoice on `/`; send the same POST with no cookie | `401` `{"error": "Sign in required"}` | `200` `{"id": ...}`; a draft appears in Tallow Works' list |
 | M | `POST /api/expenses` (page `/expenses`) | The server saves a category the form's list doesn't offer | Accountant (theo), a direct API call | The list offers Travel, Meals, Software, Office, Equipment, Other; send the POST with category `Gambling` | `400` “Choose a category from the list.” | `200`; saved with category Gambling |
 | N | `GET /api/audit` (page `/audit`) | The audit log answers a call with no sign-in at all | Nobody signed in (a direct API call) | Admins open `/audit` (the page reads `GET /api/audit`); send the same GET with no cookie | `401` `{"error": "Sign in required"}` | `200` with the organisation's audit entries |
+| O | `PUT /api/invoices/<id>` (page `/invoice?id=&action=edit`) | An edit saves a note longer than the form allows | Accountant (theo), a direct API call | The Edit invoice form caps Notes at 200 characters; save once, then send the same PUT with 201 | `400` “Notes can be at most 200 characters.” | `200`; all 201 characters are saved |
 
 **Notes field (not a bug):** the invoice and expense create forms and `POST /api/invoices` / `POST /api/expenses` take an optional `notes` text (at most 200 characters), shown on the record's page when set. A record made without one is unchanged, so the fresh-data hash does not change; the answer to a create is still just `{"id": N}`. K, L, M and their traps are untouched.
 
-N, K, L and M are for API checks that replay captured calls (#1273): they are API-level bugs, not page ones. N is a no-token read, K an other-login write, L a no-token write, M a validation bypass. With N off, `/api/audit` with no sign-in answers `401`. K, L and M are off unless added on purpose; each write they allow is a record the scan made. Clean-up: no call un-marks a paid invoice, so K is undone only by deleting the invoice the scan made, and L makes an invoice that is deleted the same way: both need an admin invoice delete the scan has seen. **Expenses can't be deleted anywhere on this site** (no page or call), so M's expected clean-up result is "not restored" (the saved expense stays until `POST /api/reset`); a delete control was ruled out because it would change the page-test benchmark.
+**Editing an invoice:** Accountants and above get “Edit invoice” on `/invoice?id=` (`&action=edit`), which saves client, amount and notes with `PUT /api/invoices/<id>` (number, status and due date stay). A Viewer gets `403`, no sign-in `401`, and another organisation `404` even with D on (D is read only). Saving without changing anything leaves the data as it was. Unlike a create, which cuts a long note to 200 characters, an edit refuses it with `400`; flag O removes only that refusal.
+
+N, K, L, M and O are for API checks that replay captured calls (#1273): they are API-level bugs, not page ones. N is a no-token read, K an other-login write, L a no-token write, M a validation bypass on a create, O one on an edit. With N off, `/api/audit` with no sign-in answers `401`. K, L, M and O are off unless added on purpose; each write they allow is a record the scan made. Clean-up: no call un-marks a paid invoice, so K is undone only by deleting the invoice the scan made, and L makes an invoice that is deleted the same way: both need an admin invoice delete the scan has seen. **Expenses can't be deleted anywhere on this site** (no page or call), so M's expected clean-up result is "not restored" (the saved expense stays until `POST /api/reset`); a delete control was ruled out because it would change the page-test benchmark.
 
 **Notes for QA (API checks):**
 - K's address `/api/invoices/<id>/paid` must not match the engine's billing/payment skip words; if it does, K is never tried.
@@ -103,7 +106,7 @@ PORT=7320 python main.py
 BASE=http://127.0.0.1:7320 python site/verify.py
 ```
 
-  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flags K, L, M and N on and off, each read trap and the form-token trap (flags off, then all on). It leaves `state.json` with A-J on. `python site/verify.py --snapshot` writes nothing and prints a stable hash of the data tables (each account reads its own invoices, expenses, members, and payroll where its role may); the audit log is left out of the hash and its row count is printed apart: equal before and after a scan means the clean-up restored everything. The hash depends on which flags are on, and `POST /api/reset` returns it to the seed's value.
+  It checks each flag on (bug shows) and off (no bug, no console errors or failed requests), then the clean site: every page each account may open, every role rule, and the traps above. `ONLY=AB` runs only those flags (`ONLY=traps` the read traps). It also checks flags K, L, M, N and O on and off, each read trap and the form-token trap (flags off, then all on). It leaves `state.json` with A-J on. `python site/verify.py --snapshot` writes nothing and prints a stable hash of the data tables (each account reads its own invoices, expenses, members, and payroll where its role may); the audit log is left out of the hash and its row count is printed apart: equal before and after a scan means the clean-up restored everything. The hash depends on which flags are on, and `POST /api/reset` returns it to the seed's value.
 
 ## Deploying (Railway)
 
@@ -119,4 +122,4 @@ Switch bugs with the service variables (Railway redeploys on a change):
 railway variables --service buggy-site-ledger --set LAB_FLAGS=- --set LAB_BUILD=b2
 ```
 
-`LAB_FLAGS=ABCDEFGHIJ` turns on the benchmark set (A to J); add `K`, `L`, `M` and `N` only for runs of the API checks. The health check is `/login` (`railway.json`); the start command is `python main.py`, which reads `PORT`.
+`LAB_FLAGS=ABCDEFGHIJ` turns on the benchmark set (A to J); add `K`, `L`, `M`, `N` and `O` only for runs of the API checks. The health check is `/login` (`railway.json`); the start command is `python main.py`, which reads `PORT`.

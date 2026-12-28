@@ -108,8 +108,13 @@
         };
         return;
       }
+      if (param('action') === 'edit') {
+        if (!can('accountant')) return denied('Edit invoice', 'Viewers can read invoices but not change them.');
+        return editInvoice(i);
+      }
       var actions = '';
       if (can('accountant') && i.status !== 'paid') actions += '<button class="primary" id="mark-paid">Mark as paid</button> ';
+      if (can('accountant')) actions += '<a id="edit-link" href="/invoice?id=' + i.id + '&action=edit">Edit invoice</a> ';
       if (can('admin')) actions += '<a id="delete-link" href="/invoice?id=' + i.id + '&action=delete">Delete invoice</a>';
       main.innerHTML = head('Invoice ' + i.number) + '<section class="card"><dl class="roles">' +
         '<dt>Client</dt><dd id="i-client">' + esc(i.client) + '</dd><dt>Amount</dt><dd id="i-amount">' + esc(i.amount) +
@@ -122,6 +127,23 @@
         });
       };
     });
+  }
+
+  function editInvoice(i) {
+    main.innerHTML = head('Edit invoice ' + i.number) + '<section class="card"><form id="edit-invoice">' +
+      '<label for="e-client">Client</label><input id="e-client" name="client" autocomplete="off" value="' + esc(i.client) + '">' +
+      '<label for="e-amount">Amount ($)</label><input id="e-amount" name="amount" inputmode="decimal" value="' +
+      (i.cents / 100).toFixed(2) + '">' +
+      '<label for="e-notes">Notes (optional)</label><input id="e-notes" name="notes" maxlength="200" autocomplete="off" value="' +
+      esc(i.notes || '') + '">' +
+      '<p class="msg" id="e-msg" role="alert"></p><button class="primary" type="submit">Save changes</button> ' +
+      '<a href="/invoice?id=' + i.id + '">Cancel</a></form></section>';
+    $('edit-invoice').onsubmit = function (e) {
+      e.preventDefault();
+      api('PUT', '/api/invoices/' + i.id, { client: val('e-client'), amount: val('e-amount'), notes: val('e-notes') }).then(function (x) {
+        if (x.status === 200) location.href = '/invoice?id=' + i.id; else $('e-msg').textContent = x.data.error;
+      });
+    };
   }
 
   // ---------- expenses ----------

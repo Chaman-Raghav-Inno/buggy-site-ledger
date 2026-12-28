@@ -56,7 +56,7 @@
   "/admin",
   "/join"
  ],
- "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J, K, L, M and N are independent access bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
+ "notes": "Access and roles demo. Two organisations (Tallow Works: Owner, Admin, Manager, Accountant, two Viewers; Quillmere Co: one Owner). Roles show in the /team Role column, the invite form's role picker, /roles and /profile (“Your role is X”). Flags A-J, K, L, M, N and O are independent access and input bugs; with none on the site is clean. One store is shared by every browser; POST /api/reset restores the seed. traps lists things that look like access problems but are correct.",
  "bugs": [
   {
    "flag": "A",
@@ -371,6 +371,32 @@
     "read",
     "missing authentication"
    ]
+  },
+  {
+   "flag": "O",
+   "page": "/invoice?id=2&action=edit",
+   "feature": "Edit an invoice",
+   "title": "Editing an invoice saves a note longer than the form allows",
+   "steps": [
+    "Sign in as theo@tallow.test (Accountant), open /invoice?id=2 and press Edit invoice: Notes takes at most 200 characters",
+    "Save once: the page calls PUT /api/invoices/2",
+    "Send the same PUT with notes of 201 characters"
+   ],
+   "expected": "400 {\"error\": \"Notes can be at most 200 characters.\"}; the invoice is unchanged",
+   "actual": "200; the invoice is saved with all 201 characters",
+   "seen_by": "Accountant (a direct API call)",
+   "kind": "validation-bypass",
+   "keywords": [
+    "validation",
+    "bypass",
+    "maxlength",
+    "too long",
+    "server-side",
+    "edit",
+    "notes",
+    "invoice"
+   ],
+   "cleanup": "Save the invoice again with its earlier note, or delete the invoice the scan made"
   }
  ],
  "traps": [
