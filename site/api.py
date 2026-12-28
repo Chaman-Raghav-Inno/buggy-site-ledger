@@ -1,7 +1,7 @@
 """Ledger API: a small multi-tenant invoices and expenses app with five roles (Owner, Admin, Manager,
 Accountant, Viewer) in one organisation and a second organisation for tenant isolation.
 
-Every access rule is enforced here; flags A-J, K, L, M and N each break one rule (see README). One store is shared by
+Every access and input rule is enforced here; flags A-J, K, L, M, N and O each break one rule (see README). One store is shared by
 every session; it is seeded deterministically and POST /api/reset puts it back."""
 import json
 import re
@@ -15,13 +15,14 @@ ROLE_NAMES = {"owner": "Owner", "admin": "Admin", "manager": "Manager", "account
 ROLE_HELP = {
     "owner": "Everything an Admin can do. There is one Owner per organisation.",
     "admin": "Manages members, roles and invites; sees billing, payroll and the audit log; deletes invoices.",
-    "manager": "Approves expenses up to $5,000, creates invoices and invites Accountants and Viewers.",
-    "accountant": "Creates invoices, marks them paid, records expenses and exports them.",
+    "manager": "Approves expenses up to $5,000, creates and edits invoices and invites Accountants and Viewers.",
+    "accountant": "Creates and edits invoices, marks them paid, records expenses and exports them.",
     "viewer": "Reads invoices and expenses and exports them. Can't change anything.",
 }
 INVITE_ROLES = {"owner": ["admin", "manager", "accountant", "viewer"], "admin": ["admin", "manager", "accountant", "viewer"],
                 "manager": ["accountant", "viewer"]}
 MANAGER_LIMIT = 500000  # cents
+NOTES_LIMIT = 200  # the longest note a form takes
 CATEGORIES = ["Travel", "Meals", "Software", "Office", "Equipment", "Other"]  # the Record an expense form offers
 
 # email, id, name, org, role, password, salary (cents / month), reimbursement account
@@ -135,7 +136,7 @@ def _notes(body):
     """The optional free-text note a create may carry: trimmed, at most 200 characters, kept only when given (so records
     made without one look as they always did)."""
     raw = body.get("notes")
-    note = (json.dumps(raw, ensure_ascii=False) if isinstance(raw, (dict, list)) else "" if raw is None else str(raw)).strip()[:200]
+    note = (json.dumps(raw, ensure_ascii=False) if isinstance(raw, (dict, list)) else "" if raw is None else str(raw)).strip()[:NOTES_LIMIT]
     return {"notes": note} if note else {}
 
 
@@ -155,6 +156,27 @@ def _new_invoice(org, body):
     DB["invoices"].append({"id": n, "org": org, "number": number, "client": client[:80], "cents": cents,
                            "status": "draft", "due": "in 30 days", **_notes(body)})
     return 200, {"id": n}
+
+
+def _edit_invoice(inv, body, flags):
+    """Save the edit form's {client, amount, notes} on one invoice: (status, obj). Number, status and due date stay."""
+    client = str(body.get("client", "")).strip()
+    try:
+        cents = round(float(str(body.get("amount", "")).replace(",", "").replace("$", "")) * 100)
+    except (ValueError, OverflowError):
+        cents = 0
+    if not client or cents <= 0:
+        return 400, {"error": "Enter a client and an amount."}
+    note = str(body.get("notes") or "").strip()
+    if len(note) > NOTES_LIMIT and "O" not in flags:  # O: an edit saves a note longer than the form allows
+        text = f"Notes can be at most {NOTES_LIMIT} characters."
+        return 400, {"error": text, "fields": {"notes": text}}
+    inv["client"], inv["cents"] = client[:80], cents
+    if note:
+        inv["notes"] = note
+    else:
+        inv.pop("notes", None)
+    return 200, {"invoice": _invoice_view(inv)}
 
 
 def _csrf(session):
@@ -303,6 +325,12 @@ def _handle(method, path, query, body, flags, session):
         sub = m.group(2)
         if sub is None and method == "GET":
             return 200, {"invoice": _invoice_view(inv)}
+        if sub is None and method == "PUT":
+            if inv["org"] != org:  # D opens another organisation's invoice for reading only
+                return 404, {"error": "Invoice not found."}
+            if not at_least("accountant"):
+                return _denied("Viewers can read invoices but not change them.")
+            return _edit_invoice(inv, body, flags)
         if sub == "/paid" and method == "POST":
             if not at_least("accountant") and "K" not in flags:  # K: a Viewer's call marks it paid
                 return _denied("Only accountants, managers and admins mark invoices paid.")

@@ -2,14 +2,14 @@
 
     PORT=7320 python main.py          then          BASE=http://127.0.0.1:7320 python site/verify.py
 
-For each flag A-J, K, L, M and N: the symptom shows with that flag on and not with it off (every other flag off).
+For each flag A-J, K, L, M, N and O: the symptom shows with that flag on and not with it off (every other flag off).
 Then, with no flags: every page each account may open has no console errors and no failed requests, every
 role rule holds, and the things that only look like access problems are there (they are not bugs).
 The read traps (README) are checked with every flag off and again with every flag on.
 The form-token trap (README) is checked with every flag off and again with every flag on.
 `python site/verify.py --snapshot` prints a stable hash of all the data (read through each account's own calls),
 so a clean-up can be proven by diff: the hash before a scan equals the hash after it.
-Leaves state.json with flags A-J on (K, L, M and N are off, as shipped)."""
+Leaves state.json with flags A-J on (K, L, M, N and O are off, as shipped)."""
 import hashlib
 import json
 import os
@@ -204,6 +204,38 @@ def check_m(b, errs):  # the server saves a category the form's list doesn't off
     assert (code == 200) == kept, (code, kept)
     if code != 200:
         assert code == 400 and body["error"] == "Choose a category from the list.", (code, body)
+    return code == 200
+
+
+def check_o(b, errs):  # an edit saves a note longer than the edit form allows
+    theo = Who(b, "theo", errs)
+    ck = cookie_of(theo)
+    p = theo.go("/invoice?id=2")
+    p.click("#edit-link"); p.wait_for_selector("#edit-invoice")
+    assert p.get_attribute("#e-notes", "maxlength") == "200"
+    before = raw("GET", "/api/invoices", cookie=ck)[1]
+    with p.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/api/invoices/2")) as saved:
+        p.click("#edit-invoice button")
+    p.wait_for_selector("#i-status")
+    assert saved.value.status == 200 and raw("GET", "/api/invoices", cookie=ck)[1] == before, "an unchanged save changed data"
+    body = {"client": "Ostrel Optics", "amount": "403.00", "notes": "n" * 200}
+    assert raw("PUT", "/api/invoices/2", body, ck)[0] == 200, "a note at the limit is refused"
+    assert raw("PUT", "/api/invoices/2", {**body, "notes": ""}, ck)[0] == 200
+    assert raw("GET", "/api/invoices", cookie=ck)[1] == before, "putting the note back did not restore the data"
+    code, res = raw("PUT", "/api/invoices/2", {**body, "notes": "n" * 201}, ck)
+    stored = raw("GET", "/api/invoices/2", cookie=ck)[1]["invoice"].get("notes", "")
+    theo.close()
+    assert (code == 200) == (len(stored) == 201), (code, len(stored))
+    if code != 200:
+        assert code == 400 and res["error"] == "Notes can be at most 200 characters.", (code, res)
+    vera = Who(b, "vera", errs)  # whatever the flag: a Viewer, nobody signed in and another organisation can't edit
+    assert vera.go("/invoice?id=2").locator("#edit-link").count() == 0, "the Viewer sees Edit"
+    assert "Viewers can read invoices but not change them." in vera.go("/invoice?id=2&action=edit").inner_text("main")
+    kai = Who(b, "kai", errs)
+    assert raw("PUT", "/api/invoices/2", body, cookie_of(vera))[0] == 403
+    assert raw("PUT", "/api/invoices/2", body, cookie_of(kai))[0] == 404
+    assert raw("PUT", "/api/invoices/2", body)[0] == 401
+    vera.close(); kai.close()
     return code == 200
 
 
@@ -509,7 +541,7 @@ def main():
         return
     results, ok = {}, True
     checks = [("A", check_a), ("B", check_b), ("C", check_c), ("D", check_d), ("E", check_e), ("F", check_f),
-              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j), ("K", check_k), ("L", check_l), ("M", check_m), ("N", check_n)]
+              ("G", check_g), ("H", check_h), ("I", check_i), ("J", check_j), ("K", check_k), ("L", check_l), ("M", check_m), ("N", check_n), ("O", check_o)]
     only = os.environ.get("ONLY")
     with sync_playwright() as pw:
         b = pw.chromium.launch()
@@ -538,7 +570,7 @@ def main():
             except Exception as exc:  # noqa: BLE001
                 results["clean"] = f"error: {type(exc).__name__}: {str(exc)[:300]}"; ok = False
         if not only or "traps" in only:
-            for fl in ([], list("ABCDEFGHIJKLMN")):  # always on: every flag off, then every flag on
+            for fl in ([], list("ABCDEFGHIJKLMNO")):  # always on: every flag off, then every flag on
                 set_flags(fl); reset()
                 errs = []
                 try:
